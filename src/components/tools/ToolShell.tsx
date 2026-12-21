@@ -599,6 +599,14 @@ export function OrderedFileList({
   minFiles?: number;
   renderMeta?: (path: string, index: number) => string;
 }) {
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [overIdx, setOverIdx] = useState<number | null>(null);
+  const dragIdxRef = useRef<number | null>(null);
+  const overIdxRef = useRef<number | null>(null);
+  const filesRef = useRef<string[]>(files);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  filesRef.current = files;
+
   const move = (idx: number, delta: number) => {
     const target = idx + delta;
     if (target < 0 || target >= files.length) return;
@@ -606,6 +614,69 @@ export function OrderedFileList({
     const [item] = next.splice(idx, 1);
     next.splice(target, 0, item);
     onChange(next);
+  };
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const from = dragIdxRef.current;
+      if (from === null) return;
+      let target = from;
+      for (let i = 0; i < rowRefs.current.length; i++) {
+        const el = rowRefs.current[i];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          target = i;
+          break;
+        }
+        if (i === 0 && e.clientY < rect.top) {
+          target = 0;
+          break;
+        }
+        if (i === rowRefs.current.length - 1 && e.clientY > rect.bottom) {
+          target = i;
+          break;
+        }
+      }
+      if (target !== overIdxRef.current) {
+        overIdxRef.current = target;
+        setOverIdx(target);
+      }
+    };
+
+    const onPointerUp = () => {
+      const from = dragIdxRef.current;
+      const to = overIdxRef.current;
+      if (from !== null && to !== null && from !== to) {
+        const next = [...filesRef.current];
+        const [item] = next.splice(from, 1);
+        next.splice(to, 0, item);
+        onChange(next);
+      }
+      dragIdxRef.current = null;
+      overIdxRef.current = null;
+      setDragIdx(null);
+      setOverIdx(null);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [onChange]);
+
+  const startDrag = (idx: number, e: React.PointerEvent) => {
+    if (e.button !== 0 || files.length < 2) return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    dragIdxRef.current = idx;
+    overIdxRef.current = idx;
+    setDragIdx(idx);
+    setOverIdx(idx);
   };
 
   const addMore = async () => {
@@ -626,71 +697,86 @@ export function OrderedFileList({
 
   return (
     <div className="ot-card overflow-hidden">
-      <div className="px-3.5 py-2.5 border-b border-[var(--ot-card-border)] flex items-center justify-between gap-2">
-        <span className="text-[12.5px] font-medium ot-tabular">
-          {files.length} {files.length === 1 ? "file" : "files"} in order
+      <div className="px-4 py-3 border-b border-[var(--ot-card-border)] flex items-center justify-between gap-2">
+        <span className="text-[13.5px] font-medium ot-tabular">
+          {files.length} {files.length === 1 ? "file" : "files"}
         </span>
         <button
           type="button"
           onClick={addMore}
-          className="ot-btn ot-btn-secondary inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--ot-control-border)] text-[12px] font-medium"
+          className="ot-btn ot-btn-secondary inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--ot-control-border)] text-[13px] font-medium"
         >
-          <Plus className="w-3.5 h-3.5" />
+          <Plus className="w-4 h-4" />
           Add files
         </button>
       </div>
-      <div className="divide-y divide-[var(--ot-card-border)] max-h-[280px] overflow-y-auto">
-        {files.map((p, idx) => (
-          <div
-            key={`${p}-${idx}`}
-            className="px-3.5 py-2 flex items-center justify-between gap-2 text-[13px]"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-5 h-5 rounded-full bg-[var(--ot-accent-soft)] text-[var(--ot-accent)] text-[11px] font-semibold flex items-center justify-center ot-tabular shrink-0">
-                {idx + 1}
-              </span>
-              <div className="min-w-0">
-                <div className="truncate font-medium" title={p}>
-                  {fileBaseName(p)}
-                </div>
-                {renderMeta && (
-                  <div className="text-[11px] text-[var(--ot-ink-muted)] ot-tabular">
-                    {renderMeta(p, idx)}
+      <div className="divide-y divide-[var(--ot-card-border)] max-h-[420px] overflow-y-auto select-none">
+        {files.map((p, idx) => {
+          const isDragging = dragIdx === idx;
+          const isDropTarget = dragIdx !== null && overIdx === idx && dragIdx !== idx;
+          return (
+            <div
+              key={`${p}-${idx}`}
+              ref={(el) => {
+                rowRefs.current[idx] = el;
+              }}
+              onPointerDown={(e) => startDrag(idx, e)}
+              className={`px-4 py-3 flex items-center justify-between gap-3 text-[14px] transition-colors cursor-grab active:cursor-grabbing ${
+                isDragging
+                  ? "opacity-45 bg-[var(--ot-accent-soft)]/40"
+                  : isDropTarget
+                    ? "bg-[var(--ot-accent-soft)]/60 ring-1 ring-inset ring-[var(--ot-accent)]"
+                    : "hover:bg-[var(--ot-surface-low)]/60"
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <GripVertical className="w-4 h-4 text-[var(--ot-ink-subtle)] shrink-0" />
+                <span className="w-6 h-6 rounded-full bg-[var(--ot-accent-soft)] text-[var(--ot-accent)] text-[12px] font-semibold flex items-center justify-center ot-tabular shrink-0">
+                  {idx + 1}
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate font-medium" title={p}>
+                    {fileBaseName(p)}
                   </div>
-                )}
+                  {renderMeta && (
+                    <div className="text-[12px] text-[var(--ot-ink-muted)] ot-tabular">
+                      {renderMeta(p, idx)}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  aria-label={`Move ${fileBaseName(p)} up`}
+                  disabled={idx === 0}
+                  onClick={() => move(idx, -1)}
+                  className="ot-btn p-1.5 rounded border border-transparent hover:border-[var(--ot-control-border)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Move ${fileBaseName(p)} down`}
+                  disabled={idx === files.length - 1}
+                  onClick={() => move(idx, 1)}
+                  className="ot-btn p-1.5 rounded border border-transparent hover:border-[var(--ot-control-border)] disabled:opacity-30 cursor-pointer"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Remove ${fileBaseName(p)}`}
+                  disabled={files.length <= minFiles}
+                  onClick={() => onChange(files.filter((_, i) => i !== idx))}
+                  className="ot-btn p-1.5 rounded border border-transparent hover:border-rose-500/40 text-rose-500 disabled:opacity-30 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
             </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                aria-label={`Move ${fileBaseName(p)} up`}
-                disabled={idx === 0}
-                onClick={() => move(idx, -1)}
-                className="ot-btn p-1 rounded border border-transparent hover:border-[var(--ot-control-border)] disabled:opacity-30"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label={`Move ${fileBaseName(p)} down`}
-                disabled={idx === files.length - 1}
-                onClick={() => move(idx, 1)}
-                className="ot-btn p-1 rounded border border-transparent hover:border-[var(--ot-control-border)] disabled:opacity-30"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                aria-label={`Remove ${fileBaseName(p)}`}
-                disabled={files.length <= minFiles}
-                onClick={() => onChange(files.filter((_, i) => i !== idx))}
-                className="ot-btn p-1 rounded border border-transparent hover:border-rose-500/40 text-rose-500 disabled:opacity-30"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
