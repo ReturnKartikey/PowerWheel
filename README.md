@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/logo.png" alt="Wheel logo" width="96" />
+  <img src="docs/assets/logo.png" alt="PowerWheel logo" width="96" />
 </p>
 
 <h1 align="center">PowerWheel</h1>
@@ -28,16 +28,16 @@
 
 <table>
   <tr>
-    <td><img src="docs/assets/screenshot-1.png" alt="Wheel screenshot 1" /></td>
-    <td><img src="docs/assets/screenshot-2.png" alt="Wheel screenshot 2" /></td>
+    <td><img src="docs/assets/screenshot-1.png" alt="PowerWheel screenshot 1" /></td>
+    <td><img src="docs/assets/screenshot-2.png" alt="PowerWheel screenshot 2" /></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/screenshot-3.png" alt="Wheel screenshot 3" /></td>
-    <td><img src="docs/assets/screenshot-4.png" alt="Wheel screenshot 4" /></td>
+    <td><img src="docs/assets/screenshot-3.png" alt="PowerWheel screenshot 3" /></td>
+    <td><img src="docs/assets/screenshot-4.png" alt="PowerWheel screenshot 4" /></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/screenshot-5.png" alt="Wheel screenshot 5" /></td>
-    <td><img src="docs/assets/screenshot-6.png" alt="Wheel screenshot 6" /></td>
+    <td><img src="docs/assets/screenshot-5.png" alt="PowerWheel screenshot 5" /></td>
+    <td><img src="docs/assets/screenshot-6.png" alt="PowerWheel screenshot 6" /></td>
   </tr>
 </table>
 
