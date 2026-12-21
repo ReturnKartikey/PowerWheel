@@ -87,44 +87,49 @@ impl JobRunner {
 
         let r_clone = runner.clone();
         tauri::async_runtime::spawn(async move {
-            let sem = Arc::new(Semaphore::new(1));
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().clamp(2, 4))
+                .unwrap_or(2);
+            let sem = Arc::new(Semaphore::new(workers));
             while let Some((job_id, work)) = rx.recv().await {
                 let permit = sem.clone().acquire_owned().await.ok();
                 let r = r_clone.clone();
                 let jid = job_id.clone();
-                let cancel_flag = {
-                    let s = r.state.lock().unwrap();
-                    s.cancellations.get(&jid).cloned().unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
-                };
-                if cancel_flag.load(Ordering::Relaxed) {
-                    r.finish_job(&jid, Err("Cancelled.".into()), true);
-                    drop(permit);
-                    continue;
-                }
-                r.mark_running(&jid);
-
-                let r_progress = r.clone();
-                let jid_prog = jid.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    let cb = |p: f64| {
-                        r_progress.update_progress(&jid_prog, p);
+                tauri::async_runtime::spawn(async move {
+                    let cancel_flag = {
+                        let s = r.state.lock().unwrap();
+                        s.cancellations.get(&jid).cloned().unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
                     };
-                    work(&cancel_flag, &cb)
-                })
-                .await;
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        r.finish_job(&jid, Err("Cancelled.".into()), true);
+                        drop(permit);
+                        return;
+                    }
+                    r.mark_running(&jid);
 
-                match result {
-                    Ok(Ok(outputs)) => r.finish_job(&jid, Ok(outputs), false),
-                    Ok(Err(e)) => {
-                        let cancelled = e == "Cancelled.";
-                        r.finish_job(&jid, Err(e), cancelled);
+                    let r_progress = r.clone();
+                    let jid_prog = jid.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        let cb = |p: f64| {
+                            r_progress.update_progress(&jid_prog, p);
+                        };
+                        work(&cancel_flag, &cb)
+                    })
+                    .await;
+
+                    match result {
+                        Ok(Ok(outputs)) => r.finish_job(&jid, Ok(outputs), false),
+                        Ok(Err(e)) => {
+                            let cancelled = e == "Cancelled.";
+                            r.finish_job(&jid, Err(e), cancelled);
+                        }
+                        Err(e) => {
+                            crate::updater::log_error("jobs", &format!("job {jid} panicked: {e}"));
+                            r.finish_job(&jid, Err(format!("Worker panicked: {e}")), false)
+                        }
                     }
-                    Err(e) => {
-                        crate::updater::log_error("jobs", &format!("job {jid} panicked: {e}"));
-                        r.finish_job(&jid, Err(format!("Worker panicked: {e}")), false)
-                    }
-                }
-                drop(permit);
+                    drop(permit);
+                });
             }
         });
 
