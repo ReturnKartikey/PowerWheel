@@ -365,15 +365,31 @@ pub async fn download_ffmpeg(on_progress: impl Fn(f64, &str)) -> Result<PathBuf,
         let mut out = fs::File::create(&temp_zip).map_err(|e| e.to_string())?;
         let mut stream = resp.bytes_stream();
         let mut downloaded: u64 = 0;
+        let mut last_emit = std::time::Instant::now();
         while let Some(chunk) = stream.next().await {
             let data = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
             std::io::Write::write_all(&mut out, &data).map_err(|e| e.to_string())?;
             downloaded += data.len() as u64;
-            if total > 0 {
-                let p = 0.05 + 0.75 * (downloaded as f64 / total as f64);
-                on_progress(p, &format!("Downloading FFmpeg ({:.1} / {:.1} MB)…", downloaded as f64 / 1_048_576.0, total as f64 / 1_048_576.0));
-            } else {
-                on_progress(0.4, &format!("Downloading FFmpeg ({:.1} MB)…", downloaded as f64 / 1_048_576.0));
+            let should_emit =
+                last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && downloaded >= total);
+            if should_emit {
+                last_emit = std::time::Instant::now();
+                if total > 0 {
+                    let p = 0.05 + 0.75 * (downloaded as f64 / total as f64);
+                    on_progress(
+                        p,
+                        &format!(
+                            "Downloading FFmpeg ({:.1} / {:.1} MB)…",
+                            downloaded as f64 / 1_048_576.0,
+                            total as f64 / 1_048_576.0
+                        ),
+                    );
+                } else {
+                    on_progress(
+                        0.4,
+                        &format!("Downloading FFmpeg ({:.1} MB)…", downloaded as f64 / 1_048_576.0),
+                    );
+                }
             }
         }
     }
