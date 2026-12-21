@@ -156,9 +156,9 @@ pub fn open_tool_window(app: &AppHandle, tool: ToolID, files: Vec<String>) {
     }
 
     let (w, h) = match tool {
-        ToolID::Compress => (720.0, 620.0),
+        ToolID::Compress => (840.0, 600.0),
         ToolID::ResizeImage => (700.0, 490.0),
-        ToolID::CreatePDF | ToolID::MergePDF => (780.0, 540.0),
+        ToolID::CreatePDF | ToolID::MergePDF => (880.0, 620.0),
         ToolID::SplitPDF | ToolID::AudioChannels => (820.0, 560.0),
         ToolID::RotateImage => (840.0, 560.0),
         ToolID::EditMetadata
@@ -212,7 +212,7 @@ fn ensure_overlay_windows(app: &AppHandle) {
             .shadow(false)
             .build()
         {
-            eprintln!("[wheel] failed to create wheel overlay window: {err}");
+            updater::log_error("wheel", &format!("failed to create wheel overlay window: {err}"));
         }
     }
     if app.get_webview_window("island").is_none() {
