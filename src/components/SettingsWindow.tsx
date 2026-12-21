@@ -237,7 +237,7 @@ function SettingRow({
 }: {
   icon: ReactNode;
   title: string;
-  description?: string;
+  description?: ReactNode;
   htmlFor?: string;
   children: ReactNode;
 }) {
@@ -1913,7 +1913,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                           description={
                             updateInfo?.releaseNotes
                               ? "Synced with GitHub Releases · Click to read full detailed release notes."
-                              : `Explorer ${formatDragBinding(hotkeys.convert)} drag wheel, 26 media & PDF editors${
+                              : `Explorer ${formatDragBinding(hotkeys.convert)} drag wheel, 30 media & PDF editors${
                                   ffmpegHealth?.status === "ready" && ffmpegHealth.version
                                     ? `, FFmpeg ${ffmpegHealth.version.split("-")[0]} engine`
                                     : ""
@@ -1941,13 +1941,23 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                           icon={<Cpu size={17} strokeWidth={1.75} />}
                           title="FFmpeg local engine"
                           description={
-                            downloadingFfmpeg && ffmpegDlStatus
-                              ? ffmpegDlStatus.message
-                              : ffmpegDlError
-                                ? ffmpegDlError
-                                : ffmpegHealth?.status === "ready"
-                                  ? `Static local binary · Zero cloud uploads (${ffmpegHealth.encoders.length} encoders)`
-                                  : "Required for video & audio tools — one-click local install"
+                            downloadingFfmpeg && ffmpegDlStatus ? (
+                              <div className="flex flex-col gap-1 mt-0.5 max-w-[280px]">
+                                <span>{ffmpegDlStatus.message}</span>
+                                <div className="h-1.5 w-full rounded-full bg-[var(--ot-surface-high)] overflow-hidden">
+                                  <div
+                                    className="h-full bg-[var(--ot-accent)] transition-all duration-150"
+                                    style={{ width: `${Math.round(ffmpegDlStatus.progress * 100)}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ) : ffmpegDlError ? (
+                              ffmpegDlError
+                            ) : ffmpegHealth?.status === "ready" ? (
+                              `Static local binary · Zero cloud uploads (${ffmpegHealth.encoders.length} encoders)`
+                            ) : (
+                              "Required for video & audio tools — one-click local install"
+                            )
                           }
                         >
                           {ffmpegHealth?.status === "ready" && ffmpegHealth.version ? (
@@ -2109,11 +2119,11 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             ? `Changelog · ${updateInfo?.latestVersion ?? `v${installedVersion}`}`
                             : activeModal === "feedback"
                               ? "Send Feedback"
-                              : "What's new in Wheel"}
+                              : "What's new in PowerWheel"}
                   </h2>
                   <p className="text-[11.5px] text-[var(--ot-ink-muted)] mt-0.5">
                     {activeModal === "welcome"
-                      ? "Fast local conversions & 26 media tools right from Explorer."
+                      ? "Fast local conversions & 30 media tools right from Explorer."
                       : activeModal === "privacy"
                         ? "Your files stay on your PC — always."
                         : activeModal === "licenses"
