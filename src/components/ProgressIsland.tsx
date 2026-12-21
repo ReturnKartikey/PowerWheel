@@ -5,14 +5,63 @@ import { AlertTriangle, CheckCircle2, ExternalLink, FolderOpen, XCircle } from "
 import type { IslandStatePayload, JobInfo } from "../types/models";
 import { CitrusCompanion } from "./CitrusCompanion";
 
+const DONE_TITLE_MAP: [string, string][] = [
+  ["Converting to", "Converted to"],
+  ["Merging", "Merged"],
+  ["Splitting", "Split"],
+  ["Organizing", "Organized"],
+  ["Compressing", "Compressed"],
+  ["Trimming", "Trimmed"],
+  ["Cropping", "Cropped"],
+  ["Resizing", "Resized"],
+  ["Rotating", "Rotated"],
+  ["Joining", "Joined"],
+  ["Normalizing", "Normalized"],
+  ["Redacting", "Redacted"],
+  ["Creating", "Created"],
+  ["Framing", "Framed"],
+  ["Editing", "Edited"],
+  ["Bleeping", "Bleeped"],
+  ["Extracting", "Extracted"],
+];
+
+const FAIL_TITLE_MAP: [string, string][] = [
+  ["Converting to", "Couldn’t convert to"],
+  ["Merging", "Couldn’t merge"],
+  ["Splitting", "Couldn’t split"],
+  ["Organizing", "Couldn’t organize"],
+  ["Compressing", "Couldn’t compress"],
+  ["Trimming", "Couldn’t trim"],
+  ["Cropping", "Couldn’t crop"],
+  ["Resizing", "Couldn’t resize"],
+  ["Rotating", "Couldn’t rotate"],
+  ["Joining", "Couldn’t join"],
+  ["Normalizing", "Couldn’t normalize"],
+  ["Redacting", "Couldn’t redact"],
+  ["Creating", "Couldn’t create"],
+  ["Framing", "Couldn’t frame"],
+  ["Editing", "Couldn’t edit"],
+  ["Bleeping", "Couldn’t bleep"],
+  ["Extracting", "Couldn’t extract"],
+];
+
+function replaceLeading(title: string, pairs: [string, string][]): string {
+  for (const [from, to] of pairs) {
+    if (title.startsWith(from)) {
+      return to + title.slice(from.length);
+    }
+  }
+  return title;
+}
+
 function jobTitle(job: JobInfo): string {
   switch (job.status.kind) {
     case "failed":
-      return job.title.replace("Converting to", "Couldn’t convert to");
+      return replaceLeading(job.title, FAIL_TITLE_MAP);
     case "done":
-      return job.title.replace("Converting to", "Converted to");
+      return replaceLeading(job.title, DONE_TITLE_MAP);
     case "cancelled":
-      return "Conversion cancelled";
+      return "Cancelled";
     default:
       return job.title;
   }
@@ -193,7 +242,7 @@ export function ProgressIslandWindow() {
                     </div>
 
                     <div
-                      className={`text-[12.5px] truncate ot-mono ${failed ? "text-[#ef4444]" : "text-[#9b978e]"}`}
+                      className={`text-[12.5px] ot-mono ${failed ? "text-[#ef4444] line-clamp-2 break-words" : "truncate text-[#9b978e]"}`}
                       title={jobDetail(job)}
                     >
                       {jobDetail(job)}
