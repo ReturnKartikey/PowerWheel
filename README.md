@@ -50,14 +50,15 @@
   - **Tools Wheel** (`Ctrl + Shift` or `Alt + Shift`)
   - **File Actions** (`Ctrl + Alt` — Reveal, Copy Files, Copy Paths, Duplicate, SHA-256)
 - **Windows Explorer Right-Click Menu**: Convert, edit, or batch-open files and folders directly from Explorer (toggleable in Settings).
-- **Batch Drop Workspace**: Queue up to **5,000 files** with recursive folder drag-and-drop.
+- **Batch Drop Workspace**: Queue up to **5,000 files** with recursive folder drag-and-drop and parallel job execution (2–4 workers).
 - **30 Built-In Local Tools**:
-  - **PDF**: Edit/annotate (offline PDF.js), Organize pages (fast Rust `hayro` thumbnails + drag reorder), Merge, Split, Create PDF.
-  - **Images**: Compress, Resize, Rotate & Flip, Crop, Edit photo (17 adjustments + presets), Add background/frame, Redact, Create collage, multi-size `.ico` export.
+  - **PDF**: Edit/annotate (offline PDF.js), Organize pages (fast Rust `hayro` thumbnails + drag reorder), Merge (drag-to-reorder), Split, Compress (target file size + automatic downscaling for oversized scans), Create PDF.
+  - **Images**: Compress (with target file size limit), Resize, Rotate & Flip, Crop, Edit photo (17 adjustments + presets), Add background/frame, Redact, Create collage, multi-size `.ico` export.
   - **Video & Audio**: Trim, Crop, Speed, Join, Split, Extract frames, Redact, Normalize loudness, Audio visualizer, Trim/Bleep/Channel tools (powered by local FFmpeg, one-click installable in Batch/Settings).
   - **Documents & Archives**: `.7z` / `.zip` / `.tar.gz`, `.md` / `.html` / `.csv` / `.epub` → `.pdf`, `.srt` / `.vtt` / `.ass` subtitles, and metadata inspection/stripping.
-- **Top & Corner Progress HUD**: Live progress indicator with direct **Open** and **Show in Explorer** actions.
+- **Top & Corner Progress HUD**: Live progress indicator with completed status states (*Merged*, *Compressed*, *Converted*, etc.) and direct **Open** and **Show in Explorer** actions.
 - **In-App Auto-Updater**: Switch between **Stable** and **Beta** channels directly in **Settings → About**.
+- **Lightweight Multi-Window Loading**: Separate lazy-loaded views keep the radial wheel and progress HUD fast and responsive.
 
 ---
 
@@ -68,7 +69,7 @@
    - **Portable:** `PowerWheel_<version>_x64_portable.zip`
 2. Or install via **Microsoft Store** (**PowerWheel**) / **Winget** / **Scoop** manifests in [`packaging/`](packaging).
 
-> **Note:** Video and audio tools use **FFmpeg**, which PowerWheel detects on `PATH` or downloads and installs locally in one click from Batch/Tools or **Settings → About / Formats**.
+> **Note:** Video and audio tools use **FFmpeg**, which PowerWheel detects on `PATH` or downloads and installs locally in one click (with automatic GitHub mirror fallback) from Batch/Tools or **Settings → About / Formats**.
 
 ---
 
