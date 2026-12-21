@@ -93,8 +93,15 @@ pub fn compress_with_options(
         FormatCategory::Video => video_ops::compress(source, preset, target_bytes, destination, ffmpeg_path, cancel, on_progress),
         FormatCategory::Audio => audio_ops::compress(source, preset, target_bytes, destination, ffmpeg_path, cancel, on_progress),
         FormatCategory::Document if fmt == FileFormat::Pdf => {
-            pdf_ops::compress_pdf_with_dpi(source, preset == CompressionPreset::Strong, pdf_dpi, destination)?;
-            on_progress(1.0);
+            pdf_ops::compress_pdf_smart(
+                source,
+                preset == CompressionPreset::Strong,
+                resize_long_edge,
+                target_bytes,
+                pdf_dpi,
+                destination,
+                on_progress,
+            )?;
             Ok(())
         }
         _ => Err(format!("{} files cannot be compressed directly.", fmt.display_name())),
