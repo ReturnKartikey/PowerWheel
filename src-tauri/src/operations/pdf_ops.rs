@@ -75,8 +75,19 @@ pub fn render_pdf_page(path: &Path, page_index: usize, dpi: f64) -> Result<Dynam
         .get(page_index)
         .ok_or_else(|| format!("PDF page {} is out of range.", page_index + 1))?;
 
-    let scale = (dpi / 72.0).clamp(0.2, 6.0) as f32;
+    let mut scale = (dpi / 72.0).clamp(0.05, 6.0) as f32;
     let (rw, rh) = page.render_dimensions();
+    if rw > 0.0 && rh > 0.0 {
+        let max_area = (crate::paths::MAX_PIXELS as f64) * 0.9;
+        let cur_area = (rw * scale) as f64 * (rh * scale) as f64;
+        if cur_area > max_area {
+            scale *= (max_area / cur_area).sqrt() as f32;
+        }
+        let max_dim = (rw * scale).max(rh * scale);
+        if max_dim > 16_000.0 {
+            scale *= 16_000.0 / max_dim;
+        }
+    }
     let pw = ((rw * scale).round().max(1.0) as u32).min(16_384);
     let ph = ((rh * scale).round().max(1.0) as u32).min(16_384);
     image_engine::validate_dimensions(pw, ph)?;
