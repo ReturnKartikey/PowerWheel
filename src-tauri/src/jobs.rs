@@ -150,8 +150,8 @@ impl JobRunner {
 
     pub fn emit_update(&self) {
         let snap = self.snapshot();
-        let _ = self.app.emit("island:update", &snap);
-        let _ = self.app.emit("batch:update", &snap);
+        let _ = self.app.emit_to("island", "island:update", &snap);
+        let _ = self.app.emit_to("batch", "batch:update", &snap);
     }
 
     pub fn begin_watching(&self) {
