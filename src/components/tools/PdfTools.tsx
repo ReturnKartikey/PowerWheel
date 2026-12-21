@@ -96,14 +96,19 @@ export function MergePdfTool({ session }: { session: ToolSessionPayload }) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
 
+  const requestedRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     for (const p of files) {
-      if (counts[p] !== undefined) continue;
+      if (requestedRef.current.has(p)) continue;
+      requestedRef.current.add(p);
       invoke<PdfInfoResp>("cmd_get_pdf_info", { path: p, maxThumbPx: 32 })
         .then((res) => setCounts((prev) => ({ ...prev, [p]: res.pageCount })))
-        .catch(() => {});
+        .catch(() => {
+          requestedRef.current.delete(p);
+        });
     }
-  }, [files, counts]);
+  }, [files]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -128,13 +133,12 @@ export function MergePdfTool({ session }: { session: ToolSessionPayload }) {
   return (
     <FormShell
       title="Merge PDFs"
-      subtitle="Combine PDF documents into one single PDF in order"
-      applyLabel={`Merge ${files.length} PDFs`}
+      applyLabel="Merge"
       onApply={apply}
       onCancel={() => closeToolSession(session.sessionId)}
       busy={busy}
       canApply={files.length >= 2}
-      footerLeft={totalPages > 0 ? `${totalPages} total pages` : undefined}
+      footerLeft={totalPages > 0 ? `${totalPages} page${totalPages === 1 ? "" : "s"}` : undefined}
     >
       <OrderedFileList
         files={files}
