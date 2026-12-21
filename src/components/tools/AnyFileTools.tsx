@@ -61,34 +61,26 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
     <FormShell
       title="Compress"
       subtitle={subtitle}
-      applyLabel={`Compress ${session.files.length === 1 ? "file" : `${session.files.length} files`}`}
+      applyLabel="Compress"
       onApply={apply}
       onCancel={() => closeToolSession(session.sessionId)}
       busy={busy}
-      footerLeft={
-        useTargetSize
-          ? `Targets up to ${targetMb} MB per output`
-          : preset === "balanced"
-          ? "Balanced quality & size reduction"
-          : "Aggressive maximum size savings"
-      }
+      footerLeft={useTargetSize ? `Max ${targetMb} MB` : undefined}
     >
-      <div className="ot-card p-4 space-y-3">
+      <div className="ot-card p-5 space-y-3">
         <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--ot-ink-muted)]">
-          Compression preset
+          Preset
         </div>
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
           {(
             [
               {
                 id: "balanced",
                 title: "Balanced",
-                desc: "High visual quality with crisp 25–60% savings",
               },
               {
                 id: "strong",
-                title: "Smallest file",
-                desc: "Aggressive compression for fast sharing & uploads",
+                title: "Smallest",
               },
             ] as const
           ).map((item) => {
@@ -98,29 +90,26 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
                 key={item.id}
                 type="button"
                 onClick={() => setPreset(item.id)}
-                className={`ot-btn text-left p-3 rounded-xl border ${
+                className={`ot-btn text-left px-4 py-3 rounded-xl border ${
                   active
                     ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)]"
                     : "border-[var(--ot-card-border)] bg-[var(--ot-control)]"
                 }`}
               >
-                <div className="text-[13.5px] font-semibold">{item.title}</div>
-                <div className="text-[11.5px] text-[var(--ot-ink-muted)] mt-0.5 leading-snug">
-                  {item.desc}
-                </div>
+                <div className="text-[14.5px] font-semibold">{item.title}</div>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="ot-card p-4 space-y-3">
+      <div className="ot-card p-5 space-y-3">
         <FormRow
           label="Image max long edge"
           htmlFor="compress-long-edge"
-          hint={resizeLongEdge === 0 ? "Original dimensions" : `${resizeLongEdge} px`}
+          hint={resizeLongEdge === 0 ? "Original" : `${resizeLongEdge} px`}
         >
-          <div className="flex flex-wrap gap-1.5 mb-2">
+          <div className="flex flex-wrap gap-2 mb-2.5">
             {[
               { label: "Keep original", val: 0 },
               { label: "2048 px", val: 2048 },
@@ -131,7 +120,7 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
                 key={p.val}
                 type="button"
                 onClick={() => setResizeLongEdge(p.val)}
-                className={`ot-btn px-2.5 py-1 rounded-md text-[12px] border ot-tabular ${
+                className={`ot-btn px-3 py-1.5 rounded-md text-[13px] border ot-tabular ${
                   resizeLongEdge === p.val
                     ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent)] font-medium"
                     : "border-[var(--ot-control-border)] bg-[var(--ot-control)]"
@@ -147,14 +136,15 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
             min={0}
             max={16000}
             step={16}
-            value={resizeLongEdge}
+            placeholder="Original"
+            value={resizeLongEdge === 0 ? "" : resizeLongEdge}
             onChange={(e) => setResizeLongEdge(Math.max(0, Number(e.target.value) || 0))}
-            className="ot-input ot-tabular w-full rounded-lg border border-[var(--ot-control-border)] bg-[var(--ot-control)] px-3 py-1.5 text-[13px]"
+            className="ot-input ot-tabular w-full rounded-lg border border-[var(--ot-control-border)] bg-[var(--ot-control)] px-3.5 py-2 text-[14px]"
           />
         </FormRow>
       </div>
 
-      <div className="ot-card p-4 space-y-3">
+      <div className="ot-card p-5 space-y-3">
         <CheckboxControl
           id="compress-target-toggle"
           label="Target file size limit"
