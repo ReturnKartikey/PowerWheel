@@ -483,20 +483,157 @@ pub fn compress_pdf_with_dpi(
     dpi: f32,
     destination: &Path,
 ) -> Result<(), String> {
+    compress_pdf_smart(source, strong, 0, None, dpi, destination, &|_| {})
+}
+
+pub fn compress_pdf_smart(
+    source: &Path,
+    strong: bool,
+    resize_long_edge: u32,
+    target_bytes: Option<u64>,
+    dpi: f32,
+    destination: &Path,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    use image::imageops::FilterType;
+
+    let src_size = fs::metadata(source).map(|m| m.len()).unwrap_or(0);
     let mut doc = load_lopdf(source)?;
-    if strong {
-        let count = doc.get_pages().len();
-        let mut rendered = Vec::with_capacity(count);
-        for idx in 0..count {
-            let img = render_pdf_page(source, idx, f64::from(dpi.clamp(72.0, 300.0)))?;
-            rendered.push(img);
+
+    // Fast lossless pass when no target size and not Strong
+    if !strong && target_bytes.is_none() {
+        doc.prune_objects();
+        doc.compress();
+        doc.save(destination)
+            .map_err(|e| format!("Failed compressing PDF: {e}"))?;
+        let out_size = fs::metadata(destination).map(|m| m.len()).unwrap_or(u64::MAX);
+        if src_size == 0 || (out_size as f64) < (src_size as f64) * 0.92 {
+            on_progress(1.0);
+            return Ok(());
         }
-        image_engine::write_images_pdf(&rendered, None, 0.0, destination, &|_| {})?;
-        return Ok(());
     }
-    doc.prune_objects();
-    doc.compress();
-    doc.save(destination)
-        .map_err(|e| format!("Failed compressing PDF: {e}"))?;
+
+    let base_max_edge: u32 = if resize_long_edge > 0 {
+        resize_long_edge
+    } else if strong {
+        1800
+    } else {
+        2400
+    };
+    let render_dpi = (dpi as f64).clamp(72.0, 200.0);
+
+    // Read & parse the PDF ONCE with a shared RenderCache for all pages
+    let mut base_pages = render_all_pdf_pages_capped(source, base_max_edge, render_dpi, &|p| {
+        on_progress(0.1 + 0.4 * p);
+    })?;
+
+    // Without a target size, encode once with preset quality
+    let Some(target) = target_bytes else {
+        let q = if strong { 58 } else { 78 };
+        image_engine::write_images_pdf_with_quality(&base_pages, None, 0.0, q, destination, &|p| {
+            on_progress(0.5 + 0.5 * p);
+        })?;
+        on_progress(1.0);
+        return Ok(());
+    };
+
+    // With a target size, step down quality & resolution in place (no full-page cloning)
+    let steps: &[(u8, u32)] = &[
+        (82, base_max_edge),
+        (70, base_max_edge.min(2000)),
+        (58, base_max_edge.min(1800)),
+        (48, base_max_edge.min(1550)),
+        (38, base_max_edge.min(1300)),
+        (30, base_max_edge.min(1080)),
+        (22, base_max_edge.min(860)),
+    ];
+    for (s_idx, &(q, max_e)) in steps.iter().enumerate() {
+        for img in &mut base_pages {
+            if img.width().max(img.height()) > max_e {
+                *img = img.resize(max_e, max_e, FilterType::Lanczos3);
+            }
+        }
+        image_engine::write_images_pdf_with_quality(&base_pages, None, 0.0, q, destination, &|_| {})?;
+        let out_size = fs::metadata(destination).map(|m| m.len()).unwrap_or(u64::MAX);
+        on_progress(0.5 + 0.48 * ((s_idx + 1) as f64 / steps.len() as f64));
+        if out_size <= target {
+            break;
+        }
+    }
+    on_progress(1.0);
     Ok(())
+}
+
+/// Reads and parses a PDF once and renders every page capped to `max_long_edge` and `MAX_PIXELS`.
+fn render_all_pdf_pages_capped(
+    path: &Path,
+    max_long_edge: u32,
+    dpi: f64,
+    on_progress: &dyn Fn(f64),
+) -> Result<Vec<DynamicImage>, String> {
+    use hayro::hayro_interpret::InterpreterSettings;
+    use hayro::hayro_syntax::{LoadPdfError, Pdf};
+    use hayro::vello_cpu::color::palette::css::WHITE;
+    use hayro::vello_cpu::peniko::ImageAlphaType;
+    use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
+    use image::imageops::FilterType;
+
+    let pdf_raw = fs::read(path).map_err(|_| format!("Could not read {}.", file_name(path)))?;
+    if pdf_raw.is_empty() || pdf_raw.len() as u64 > crate::paths::MAX_PDF_EDITOR_BYTES {
+        return Err(format!("{} is empty or exceeds size limit.", file_name(path)));
+    }
+    let pdf = Pdf::new(pdf_raw).map_err(|e| match e {
+        LoadPdfError::Decryption(_) => format!("{} is password protected.", file_name(path)),
+        LoadPdfError::Invalid => format!("Could not parse PDF {}.", file_name(path)),
+    })?;
+
+    let pages = pdf.pages();
+    let total = pages.len();
+    if total == 0 {
+        return Err("The PDF has no pages.".into());
+    }
+
+    let cache = RenderCache::new();
+    let interp = InterpreterSettings::default();
+    let r_set = RenderSettings::default();
+
+    let mut out = Vec::with_capacity(total);
+    for (idx, page) in pages.iter().enumerate() {
+        let mut scale = (dpi / 72.0).clamp(0.05, 6.0) as f32;
+        let (rw, rh) = page.render_dimensions();
+        if rw > 0.0 && rh > 0.0 {
+            let max_dim_target = max_long_edge as f32;
+            let cur_max = (rw * scale).max(rh * scale);
+            if cur_max > max_dim_target {
+                scale *= max_dim_target / cur_max;
+            }
+            let max_area = (crate::paths::MAX_PIXELS as f64) * 0.9;
+            let cur_area = (rw * scale) as f64 * (rh * scale) as f64;
+            if cur_area > max_area {
+                scale *= (max_area / cur_area).sqrt() as f32;
+            }
+        }
+        let pw = ((rw * scale).round().max(1.0) as u32).min(16_384);
+        let ph = ((rh * scale).round().max(1.0) as u32).min(16_384);
+        image_engine::validate_dimensions(pw, ph)?;
+
+        let p_set = PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        };
+        let pixmap = render(page, &cache, &interp, &r_set, &p_set);
+        let w = pixmap.width() as u32;
+        let h = pixmap.height() as u32;
+        let rgba_bytes = pixmap.take_rgba8(ImageAlphaType::Alpha);
+        let rgba = image::RgbaImage::from_raw(w, h, rgba_bytes)
+            .ok_or_else(|| "Failed allocating rendered PDF page buffer.".to_string())?;
+        let mut img = DynamicImage::ImageRgba8(rgba);
+        if img.width().max(img.height()) > max_long_edge {
+            img = img.resize(max_long_edge, max_long_edge, FilterType::Lanczos3);
+        }
+        out.push(img);
+        on_progress((idx + 1) as f64 / total as f64);
+    }
+    Ok(out)
 }
