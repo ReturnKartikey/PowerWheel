@@ -321,25 +321,32 @@ pub fn timecode(seconds: f64) -> String {
 
 /// Opt-in FFmpeg downloader triggered strictly by user button click in Settings.
 pub async fn download_ffmpeg(on_progress: impl Fn(f64, &str)) -> Result<PathBuf, String> {
-    let url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    let mirrors = [
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        "https://github.com/GyanD/codexffmpeg/releases/latest/download/ffmpeg-release-essentials.zip",
+    ];
     crate::updater::log_info("ffmpeg", "starting FFmpeg static binary download");
     on_progress(0.02, "Connecting to FFmpeg mirror…");
 
     let client = reqwest::Client::builder()
-        .user_agent("Wheel-Windows")
+        .user_agent("PowerWheel-Windows")
         .timeout(Duration::from_secs(300))
         .build()
         .map_err(|e| e.to_string())?;
 
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("FFmpeg server returned HTTP {}", resp.status()));
+    let mut resp_opt = None;
+    let mut last_err = String::new();
+    for url in mirrors {
+        match client.get(url).send().await {
+            Ok(r) if r.status().is_success() => {
+                resp_opt = Some(r);
+                break;
+            }
+            Ok(r) => last_err = format!("FFmpeg server returned HTTP {}", r.status()),
+            Err(e) => last_err = format!("Download failed: {e}"),
+        }
     }
+    let resp = resp_opt.ok_or(last_err)?;
 
     let total = resp.content_length().unwrap_or(0);
     let bin_dir = local_bin_dir();
