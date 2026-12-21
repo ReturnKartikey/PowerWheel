@@ -123,11 +123,19 @@ fn compress_image(
         img = img.resize(resize_long_edge, resize_long_edge, FilterType::Lanczos3);
     }
 
-    let out_guess = output_format(source, ffmpeg_path);
-    let final_fmt = if out_guess == FileFormat::Jpg && source_fmt == FileFormat::Png && image_engine::has_transparency(&img) {
-        FileFormat::Png
-    } else {
-        out_guess
+    let final_fmt = match source_fmt {
+        FileFormat::Png => {
+            if image_engine::has_transparency(&img) {
+                FileFormat::Png
+            } else {
+                FileFormat::Jpg
+            }
+        }
+        FileFormat::Bmp | FileFormat::Tiff | FileFormat::Svg | FileFormat::Ico | FileFormat::Heic => {
+            FileFormat::Jpg
+        }
+        FileFormat::Avif | FileFormat::Webp => source_fmt,
+        _ => source_fmt,
     };
     on_progress(0.2);
 
