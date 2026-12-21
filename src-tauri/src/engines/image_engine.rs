@@ -457,9 +457,21 @@ pub fn write_images_pdf(
     dest: &Path,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
+    write_images_pdf_with_quality(images, page_size_pt, margin_pt, 92, dest, on_progress)
+}
+
+pub fn write_images_pdf_with_quality(
+    images: &[DynamicImage],
+    page_size_pt: Option<(f64, f64)>,
+    margin_pt: f64,
+    jpeg_quality: u8,
+    dest: &Path,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
     if images.is_empty() {
         return Err("No images to place in the PDF.".into());
     }
+    let q = jpeg_quality.clamp(15, 95);
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let mut page_ids = Vec::new();
@@ -468,7 +480,7 @@ pub fn write_images_pdf(
         let rgb = flatten_alpha_white(img);
         let (iw, ih) = (rgb.width(), rgb.height());
         let mut jpeg_bytes = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg_bytes, 92)
+        JpegEncoder::new_with_quality(&mut jpeg_bytes, q)
             .write_image(rgb.as_raw(), iw, ih, image::ExtendedColorType::Rgb8)
             .map_err(|e| format!("PDF image encode failed: {e}"))?;
 
