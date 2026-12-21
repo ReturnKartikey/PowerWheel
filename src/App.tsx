@@ -1,14 +1,31 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect } from "react";
+import { Suspense, lazy, useEffect, type ReactNode } from "react";
 import type { AppSettings } from "./types/models";
 import type { SettingsTab } from "./components/BrandArtwork";
-import { BatchWindow } from "./components/BatchWindow";
-import { ProgressIslandWindow } from "./components/ProgressIsland";
-import { SettingsWindow } from "./components/SettingsWindow";
-import { WheelOverlayWindow } from "./components/WheelOverlayWindow";
-import { ToolRoot } from "./components/tools/ToolRoot";
 import { syncThemeAndAccent } from "./utils/accent";
+
+const BatchWindow = lazy(() =>
+  import("./components/BatchWindow").then((m) => ({ default: m.BatchWindow })),
+);
+const ProgressIslandWindow = lazy(() =>
+  import("./components/ProgressIsland").then((m) => ({
+    default: m.ProgressIslandWindow,
+  })),
+);
+const SettingsWindow = lazy(() =>
+  import("./components/SettingsWindow").then((m) => ({
+    default: m.SettingsWindow,
+  })),
+);
+const WheelOverlayWindow = lazy(() =>
+  import("./components/WheelOverlayWindow").then((m) => ({
+    default: m.WheelOverlayWindow,
+  })),
+);
+const ToolRoot = lazy(() =>
+  import("./components/tools/ToolRoot").then((m) => ({ default: m.ToolRoot })),
+);
 
 function resolveSettingsTab(raw: string | null): SettingsTab {
   if (raw === "appearance" || raw === "conversion" || raw === "about") return raw;
@@ -40,18 +57,26 @@ export function App() {
     };
   }, []);
 
+  let content: ReactNode;
   switch (windowKind) {
     case "wheel":
-      return <WheelOverlayWindow />;
+      content = <WheelOverlayWindow />;
+      break;
     case "island":
-      return <ProgressIslandWindow />;
+      content = <ProgressIslandWindow />;
+      break;
     case "batch":
-      return <BatchWindow />;
+      content = <BatchWindow />;
+      break;
     case "tool":
-      return <ToolRoot sessionId={sessionId} />;
+      content = <ToolRoot sessionId={sessionId} />;
+      break;
     default:
-      return <SettingsWindow initialTab={tab} />;
+      content = <SettingsWindow initialTab={tab} />;
+      break;
   }
+
+  return <Suspense fallback={null}>{content}</Suspense>;
 }
 
 export default App;
