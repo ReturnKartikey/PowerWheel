@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   Pause,
   Play,
   Plus,
@@ -195,14 +196,14 @@ export function FormShell({
         if (!busy && canApply) onApply();
       }}
     >
-      <div className="shrink-0 px-5 py-4 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)] flex items-center justify-between gap-3">
+      <div className="shrink-0 px-6 py-4 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)] flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[16px] font-semibold tracking-tight leading-snug truncate">
+          <h1 className="text-[18.5px] font-semibold tracking-tight leading-snug truncate">
             {title}
           </h1>
           {subtitle && (
             <p
-              className="text-[12px] ot-mono text-[var(--ot-ink-muted)] truncate mt-0.5"
+              className="text-[12.5px] ot-mono text-[var(--ot-ink-muted)] truncate mt-0.5"
               title={subtitle}
             >
               {subtitle}
@@ -212,32 +213,32 @@ export function FormShell({
         {headerRight}
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-5 py-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-5 space-y-4">
         {children}
       </div>
 
-      <div className="shrink-0 border-t border-[var(--ot-card-border)] bg-[var(--ot-card)] px-5 py-3 space-y-2.5">
+      <div className="shrink-0 border-t border-[var(--ot-card-border)] bg-[var(--ot-card)] px-6 py-3.5 space-y-2.5">
         {error && (
           <div className="text-[12.5px] leading-snug text-[var(--ot-error)] bg-rose-500/10 border border-rose-500/25 rounded-[6px] px-3 py-2">
             {error}
           </div>
         )}
         <div className="flex items-center justify-between gap-3">
-          <div className="text-[12px] text-[var(--ot-ink-muted)] min-w-0 truncate">
+          <div className="text-[13px] text-[var(--ot-ink-muted)] min-w-0 truncate">
             {footerLeft}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onCancel}
-              className="ot-btn ot-btn-secondary px-3.5 py-1.5 rounded-[6px] text-[12.5px] font-medium border border-[var(--ot-control-border)] bg-[var(--ot-control)] text-[var(--ot-ink)]"
+              className="ot-btn ot-btn-secondary px-4 py-2 rounded-[6px] text-[13.5px] font-medium border border-[var(--ot-control-border)] bg-[var(--ot-control)] text-[var(--ot-ink)]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busy || !canApply}
-              className="ot-btn ot-btn-accent px-4 py-1.5 rounded-[6px] text-[12.5px] font-semibold text-[var(--ot-on-accent)] bg-[var(--ot-accent)] disabled:opacity-45 disabled:cursor-not-allowed"
+              className="ot-btn ot-btn-accent px-5 py-2 rounded-[6px] text-[13.5px] font-semibold text-[var(--ot-on-accent)] bg-[var(--ot-accent)] disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {busy ? "Working…" : applyLabel}
             </button>
