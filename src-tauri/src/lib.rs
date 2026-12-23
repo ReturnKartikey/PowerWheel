@@ -1030,6 +1030,13 @@ async fn cmd_get_pdf_info(path: String, max_thumb_px: Option<u32>) -> Result<Pdf
 }
 
 #[tauri::command]
+async fn cmd_get_pdf_page_count(path: String) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || pdf_ops::pdf_page_count(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn cmd_get_metadata(state: State<'_, AppState>, path: String) -> Result<Vec<MetadataField>, String> {
     let ff = state.settings.read().unwrap().ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(metadata_ops::read_metadata(Path::new(&path), &ff)))
@@ -1074,13 +1081,16 @@ async fn cmd_run_compress(
         let dest = make_tool_dest(&cfg, &src, "compressed", fmt.file_extension());
         let detail = file_name(&src);
         let ff = cfg.ffmpeg_path.clone();
-        state.runner.enqueue(
+        let hw = cfg.hw_accel;
+        let input_bytes = fs::metadata(&src).map(|m| m.len()).ok();
+        state.runner.enqueue_with_input_bytes(
             "Compressing",
             &detail,
             "compress",
+            input_bytes,
             Box::new(move |cancel, prog| {
                 let staged = crate::paths::StagedOutput::new(&dest)?;
-                compressor::compress_with_options(
+                compressor::compress_with_hw_options(
                     &src,
                     preset,
                     resize_long_edge,
@@ -1088,6 +1098,7 @@ async fn cmd_run_compress(
                     pdf_dpi,
                     &staged.stage_path,
                     &ff,
+                    hw,
                     cancel,
                     prog,
                 )?;
@@ -1400,7 +1411,16 @@ async fn cmd_run_trim_video(app: AppHandle, file: String, start: f64, end: f64) 
         "scissors",
         Box::new(move |cancel, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            video_ops::trim(&src, start, end, &staged.stage_path, &cfg.ffmpeg_path, cancel, prog)?;
+            video_ops::trim_with_accel(
+                &src,
+                start,
+                end,
+                &staged.stage_path,
+                &cfg.ffmpeg_path,
+                cfg.hw_accel,
+                cancel,
+                prog,
+            )?;
             Ok(vec![staged.publish()?])
         }),
     );
@@ -1428,7 +1448,7 @@ async fn cmd_run_crop_video(
         "crop",
         Box::new(move |cancel, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            video_ops::crop(
+            video_ops::crop_with_accel(
                 &src,
                 x,
                 y,
@@ -1438,6 +1458,7 @@ async fn cmd_run_crop_video(
                 out_height,
                 &staged.stage_path,
                 &cfg.ffmpeg_path,
+                cfg.hw_accel,
                 cancel,
                 prog,
             )?;
@@ -1473,12 +1494,13 @@ async fn cmd_run_video_speed(
         "gauge",
         Box::new(move |cancel, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            video_ops::change_speed(
+            video_ops::change_speed_with_accel(
                 &src,
                 factor,
                 preserve_pitch,
                 &staged.stage_path,
                 &cfg.ffmpeg_path,
+                cfg.hw_accel,
                 cancel,
                 prog,
             )?;
@@ -1504,7 +1526,14 @@ async fn cmd_run_join_videos(app: AppHandle, files: Vec<String>) {
         "link",
         Box::new(move |cancel, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            video_ops::join_videos(&paths, &staged.stage_path, &cfg.ffmpeg_path, cancel, prog)?;
+            video_ops::join_videos_with_accel(
+                &paths,
+                &staged.stage_path,
+                &cfg.ffmpeg_path,
+                cfg.hw_accel,
+                cancel,
+                prog,
+            )?;
             Ok(vec![staged.publish()?])
         }),
     );
@@ -1567,7 +1596,16 @@ async fn cmd_run_split_video(
         &detail,
         "split",
         Box::new(move |cancel, prog| {
-            video_ops::split(&src, &points, duration, &folder, &cfg.ffmpeg_path, cancel, prog)
+            video_ops::split_with_accel(
+                &src,
+                &points,
+                duration,
+                &folder,
+                &cfg.ffmpeg_path,
+                cfg.hw_accel,
+                cancel,
+                prog,
+            )
         }),
     );
 }
@@ -1585,11 +1623,12 @@ async fn cmd_run_redact_video(app: AppHandle, file: String, redactions: Vec<Reda
         "video-off",
         Box::new(move |cancel, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            video_ops::redact(
+            video_ops::redact_with_accel(
                 &src,
                 &redactions,
                 &staged.stage_path,
                 &cfg.ffmpeg_path,
+                cfg.hw_accel,
                 cancel,
                 prog,
             )?;
@@ -2275,6 +2314,7 @@ pub fn run() {
             cmd_measure_audio_loudness,
             cmd_video_snapshot_preview,
             cmd_get_pdf_info,
+            cmd_get_pdf_page_count,
             cmd_get_metadata,
             cmd_start_pdf_editor,
             cmd_run_compress,
