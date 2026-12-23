@@ -756,6 +756,10 @@ pub struct JobInfo {
     pub progress: f64,
     pub status: JobStatus,
     pub outputs: Vec<String>,
+    #[serde(default)]
+    pub input_bytes: Option<u64>,
+    #[serde(default)]
+    pub output_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
