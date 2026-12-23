@@ -90,6 +90,84 @@ pub fn log_error(area: &str, message: &str) {
     log_with_level("ERROR", area, message);
 }
 
+fn redact_user_path(raw: &str) -> String {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let trimmed = profile.trim_end_matches(['\\', '/']);
+        if !trimmed.is_empty() {
+            if let Some(rest) = raw
+                .get(..trimmed.len())
+                .filter(|p| p.eq_ignore_ascii_case(trimmed))
+                .and_then(|_| raw.get(trimmed.len()..))
+            {
+                return format!("%USERPROFILE%{rest}");
+            }
+            // Also catch inside log lines (case-insensitive search)
+            let lower_raw = raw.to_ascii_lowercase();
+            let lower_prof = trimmed.to_ascii_lowercase();
+            if lower_raw.contains(&lower_prof) {
+                let mut result = String::with_capacity(raw.len());
+                let mut idx = 0;
+                while let Some(pos) = lower_raw[idx..].find(&lower_prof) {
+                    let abs = idx + pos;
+                    result.push_str(&raw[idx..abs]);
+                    result.push_str("%USERPROFILE%");
+                    idx = abs + trimmed.len();
+                }
+                result.push_str(&raw[idx..]);
+                return result;
+            }
+        }
+    }
+    raw.to_string()
+}
+
+#[cfg(windows)]
+fn read_windows_version_summary() -> Option<String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+
+    let read_sz = |name: PCWSTR| -> Option<String> {
+        let mut buf = [0u16; 128];
+        let mut bytes = (buf.len() * std::mem::size_of::<u16>()) as u32;
+        let ok = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+                name,
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut std::ffi::c_void),
+                Some(&mut bytes),
+            )
+        }
+        .is_ok();
+        if !ok {
+            return None;
+        }
+        let len = (bytes as usize / 2).min(buf.len());
+        let end = buf[..len].iter().position(|&c| c == 0).unwrap_or(len);
+        let s = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    };
+
+    let product = read_sz(w!("ProductName")).unwrap_or_else(|| "Windows".into());
+    let display = read_sz(w!("DisplayVersion"));
+    let build = read_sz(w!("CurrentBuildNumber"));
+    let mut parts = vec![product];
+    if let Some(d) = display {
+        parts.push(d);
+    }
+    if let Some(b) = build {
+        parts.push(format!("(Build {b})"));
+    }
+    Some(parts.join(" "))
+}
+
+#[cfg(not(windows))]
+fn read_windows_version_summary() -> Option<String> {
+    None
+}
+
 pub fn write_diagnostic_report(
     app_version: &str,
     settings: &crate::settings::AppSettings,
@@ -102,30 +180,47 @@ pub fn write_diagnostic_report(
         .into_iter()
         .filter(|e| ff.encoders.iter().any(|x| x == e))
         .collect();
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let batch_workers = cpu_cores.clamp(2, 4);
 
     let mut out = String::new();
-    out.push_str("=== Wheel Diagnostics Report ===\n");
+    out.push_str("=== PowerWheel Diagnostics Report ===\n");
     out.push_str(&format!("Generated UTC : {}\n", format_utc_timestamp()));
     out.push_str(&format!("App Version   : {}\n", app_version));
     out.push_str(&format!(
         "OS / Arch     : {} / {}\n",
-        std::env::consts::OS,
+        read_windows_version_summary().unwrap_or_else(|| std::env::consts::OS.to_string()),
         std::env::consts::ARCH
     ));
+    out.push_str(&format!(
+        "CPU / Workers : {} logical cores (batch pool: {})\n",
+        cpu_cores, batch_workers
+    ));
     if let Ok(exe) = std::env::current_exe() {
-        out.push_str(&format!("Executable    : {}\n", exe.display()));
+        out.push_str(&format!("Executable    : {}\n", redact_user_path(&exe.to_string_lossy())));
     }
     out.push_str(&format!(
         "Config File   : {}\n",
-        crate::settings::AppSettings::config_path().display()
+        redact_user_path(&crate::settings::AppSettings::config_path().to_string_lossy())
     ));
 
     #[cfg(windows)]
     {
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CMONITORS, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+            SM_CYVIRTUALSCREEN,
+        };
         let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) };
         let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-        out.push_str(&format!("Primary Screen: {}x{}\n", sw, sh));
+        let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
+        let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+        let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+        out.push_str(&format!(
+            "Display       : {}x{} primary | {} monitor(s) | {}x{} virtual\n",
+            sw, sh, monitors, vw, vh
+        ));
     }
 
     out.push_str("\n--- Settings Summary ---\n");
@@ -138,11 +233,27 @@ pub fn write_diagnostic_report(
     out.push_str(&format!("Launch at Login  : {}\n", settings.launch_at_login));
     out.push_str(&format!("Start Minimized  : {}\n", settings.start_minimized_to_tray));
     out.push_str(&format!("Close to Tray    : {}\n", settings.minimize_to_tray_on_close));
-    out.push_str(&format!("Auto Check Update: {} (Channel: {:?})\n", settings.auto_check_updates, settings.update_channel));
-    out.push_str(&format!("Drag Wheels      : {}\n", settings.enable_drag_wheels));
-    out.push_str(&format!("Excluded Apps    : {}\n", settings.excluded_applications.len()));
     out.push_str(&format!(
-        "Appearance       : {:?}, AccentSync: {}, HUD: {} ({:?}, {:?}), Wheel: {:?} ({}px), ReduceMotion: {}\n",
+        "Auto Check Update: {} (Channel: {:?})\n",
+        settings.auto_check_updates, settings.update_channel
+    ));
+    out.push_str(&format!(
+        "Drag / Explorer  : DragWheels={} | ContextMenu={} | ExcludedApps={}\n",
+        settings.enable_drag_wheels,
+        settings.explorer_context_menu,
+        settings.excluded_applications.len()
+    ));
+    out.push_str(&format!(
+        "Wheel Custom     : Hidden(fmt={}, tool={}, act={}) | Pinned(fmt={}, tool={}, act={})\n",
+        settings.hidden_wheel_formats.len(),
+        settings.hidden_wheel_tools.len(),
+        settings.hidden_wheel_actions.len(),
+        settings.pinned_wheel_formats.len(),
+        settings.pinned_wheel_tools.len(),
+        settings.pinned_wheel_actions.len()
+    ));
+    out.push_str(&format!(
+        "Appearance       : {:?}, AccentSync: {}, HUD: {} ({:?}, {:?}), Wheel: {:?} ({}px, hints={}, sound={}), ReduceMotion: {}\n",
         settings.appearance_mode,
         settings.sync_windows_accent,
         settings.show_progress_island,
@@ -150,6 +261,8 @@ pub fn write_diagnostic_report(
         settings.notch_surface,
         settings.wheel_style,
         settings.wheel_size,
+        settings.show_wheel_hints,
+        settings.wheel_hover_sound,
         settings.reduce_motion
     ));
     out.push_str(&format!(
@@ -165,7 +278,13 @@ pub fn write_diagnostic_report(
     out.push_str("\n--- FFmpeg Engine ---\n");
     out.push_str(&format!("Status        : {}\n", ff.status));
     out.push_str(&format!("Version       : {}\n", ff.version.as_deref().unwrap_or("none")));
-    out.push_str(&format!("Path          : {}\n", ff.path.as_deref().unwrap_or("unresolved")));
+    out.push_str(&format!(
+        "Path          : {}\n",
+        ff.path
+            .as_deref()
+            .map(redact_user_path)
+            .unwrap_or_else(|| "unresolved".into())
+    ));
     out.push_str(&format!("Encoders      : {} total\n", ff.encoders.len()));
     out.push_str(&format!(
         "HW Encoders   : {}\n",
@@ -191,9 +310,17 @@ pub fn write_diagnostic_report(
     out.push_str("\n--- Recent debug.log Tail (last 120 lines) ---\n");
     if let Ok(log_txt) = fs::read_to_string(log_file_path()) {
         let lines: Vec<&str> = log_txt.lines().collect();
+        let err_count = lines.iter().filter(|l| l.contains("[ERROR]")).count();
+        let warn_count = lines.iter().filter(|l| l.contains("[WARN]")).count();
+        out.push_str(&format!(
+            "Log Totals    : {} lines ({} errors, {} warnings)\n",
+            lines.len(),
+            err_count,
+            warn_count
+        ));
         let start = lines.len().saturating_sub(120);
         for line in &lines[start..] {
-            out.push_str(line);
+            out.push_str(&redact_user_path(line));
             out.push('\n');
         }
     } else {
