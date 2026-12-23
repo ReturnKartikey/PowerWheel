@@ -10,9 +10,48 @@ use crate::updater;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Orders `items` so keys in `pinned` appear first (in exact pinned order),
+/// followed by all remaining items in their original order.
+pub fn apply_wheel_order<T, F>(items: Vec<T>, pinned: &[String], key_fn: F) -> Vec<T>
+where
+    F: Fn(&T) -> &str,
+{
+    if pinned.is_empty() || items.len() <= 1 {
+        return items;
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut rem_opts: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    for pin in pinned {
+        for slot in rem_opts.iter_mut() {
+            if let Some(item) = slot.as_ref() {
+                if key_fn(item) == pin.as_str() {
+                    if let Some(taken) = slot.take() {
+                        out.push(taken);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    for slot in rem_opts {
+        if let Some(item) = slot {
+            out.push(item);
+        }
+    }
+    out
+}
 
 pub const DEFAULT_WHEEL_SIZE: f64 = 380.0;
 
@@ -54,6 +93,7 @@ struct WheelState {
     interactive: bool,
     advanced: bool,
     actions_mode: bool,
+    present_gen: u64,
     files: Vec<String>,
     items: Vec<RadialItem>,
     highlighted: Option<usize>,
@@ -79,6 +119,7 @@ impl WheelController {
                 interactive: false,
                 advanced: false,
                 actions_mode: false,
+                present_gen: 0,
                 files: vec![],
                 items: vec![],
                 highlighted: None,
@@ -96,7 +137,7 @@ impl WheelController {
     }
 
     pub fn snapshot(&self) -> WheelPresentationPayload {
-        let s = self.state.lock().unwrap();
+        let s = lock_or_recover(&self.state);
         let title = if let Some(idx) = s.highlighted {
             s.items
                 .get(idx)
@@ -128,15 +169,19 @@ impl WheelController {
     }
 
     pub fn is_visible(&self) -> bool {
-        self.state.lock().unwrap().visible
+        lock_or_recover(&self.state).visible
     }
 
     pub fn is_interactive(&self) -> bool {
-        self.state.lock().unwrap().interactive
+        lock_or_recover(&self.state).interactive
+    }
+
+    pub fn present_generation(&self) -> u64 {
+        lock_or_recover(&self.state).present_gen
     }
 
     pub fn can_auto_dismiss_on_blur(&self) -> bool {
-        let s = self.state.lock().unwrap();
+        let s = lock_or_recover(&self.state);
         s.visible && s.interactive && s.presented_at.elapsed() >= Duration::from_millis(450)
     }
 
@@ -158,11 +203,14 @@ impl WheelController {
         actions_mode: bool,
         interactive: bool,
     ) {
-        let cfg = self.settings.read().unwrap().clone();
+        let cfg = read_or_recover(&self.settings).clone();
         let wheel_size = cfg.wheel_size.clamp(280, 560) as f64;
         let (wx, wy, scale) = clamp_wheel_origin_physical(&self.app, phys_x, phys_y, wheel_size);
+        // Compute radial items outside the mutex so format detection never blocks hover/emit callers.
+        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, actions_mode, &cfg);
         let empty = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock_or_recover(&self.state);
+            s.present_gen = s.present_gen.wrapping_add(1);
             s.visible = true;
             s.interactive = interactive;
             s.advanced = advanced;
@@ -176,7 +224,9 @@ impl WheelController {
             s.center_x = wheel_size * 0.5;
             s.center_y = wheel_size * 0.5;
             s.presented_at = Instant::now();
-            rebuild_items(&mut s, &cfg);
+            s.items = items;
+            s.empty_message = empty_message;
+            s.empty_detail = empty_detail;
             if s.items.is_empty() && !s.files.is_empty() {
                 s.visible = false;
                 true
@@ -213,23 +263,33 @@ impl WheelController {
     }
 
     pub fn update_modes(&self, advanced: bool, actions_mode: bool) {
-        let cfg = self.settings.read().unwrap().clone();
-        let (changed, should_hide) = {
-            let mut s = self.state.lock().unwrap();
-            if !s.visible || s.interactive {
-                return;
+        let cfg = read_or_recover(&self.settings).clone();
+        let files_opt = {
+            let s = lock_or_recover(&self.state);
+            if !s.visible || s.interactive || (s.advanced == advanced && s.actions_mode == actions_mode) {
+                None
+            } else {
+                Some(s.files.clone())
             }
-            if s.advanced != advanced || s.actions_mode != actions_mode {
+        };
+        let Some(files) = files_opt else { return };
+        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, actions_mode, &cfg);
+        let (changed, should_hide) = {
+            let mut s = lock_or_recover(&self.state);
+            if !s.visible || s.interactive || s.files != files {
+                (false, false)
+            } else {
                 s.advanced = advanced;
                 s.actions_mode = actions_mode;
-                rebuild_items(&mut s, &cfg);
+                s.highlighted = None;
+                s.items = items;
+                s.empty_message = empty_message;
+                s.empty_detail = empty_detail;
                 let hide = s.items.is_empty() && !s.files.is_empty();
                 if hide {
                     s.visible = false;
                 }
                 (true, hide)
-            } else {
-                (false, false)
             }
         };
         if should_hide {
@@ -252,14 +312,26 @@ impl WheelController {
         if clean.is_empty() {
             return;
         }
-        let cfg = self.settings.read().unwrap().clone();
+        let cfg = read_or_recover(&self.settings).clone();
+        let mode_opt = {
+            let s = lock_or_recover(&self.state);
+            if !s.visible || s.files == clean {
+                None
+            } else {
+                Some((s.advanced, s.actions_mode))
+            }
+        };
+        let Some((advanced, actions_mode)) = mode_opt else { return };
+        let (items, empty_message, empty_detail) = compute_wheel_items(&clean, advanced, actions_mode, &cfg);
         let changed = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock_or_recover(&self.state);
             if !s.visible || s.files == clean {
                 false
             } else {
                 s.files = clean;
-                rebuild_items(&mut s, &cfg);
+                s.items = items;
+                s.empty_message = empty_message;
+                s.empty_detail = empty_detail;
                 true
             }
         };
@@ -269,48 +341,31 @@ impl WheelController {
     }
 
     pub fn update_hover_screen_physical(&self, cur_x: i32, cur_y: i32) {
-        let (dx, dy) = {
-            let s = self.state.lock().unwrap();
+        let (changed, label, direction) = {
+            let mut s = lock_or_recover(&self.state);
             if !s.visible {
                 return;
             }
             let half_phys = s.wheel_size * 0.5 * s.window_scale;
-            (
-                (cur_x as f64 - (s.window_phys_x as f64 + half_phys)) / s.window_scale,
-                (cur_y as f64 - (s.window_phys_y as f64 + half_phys)) / s.window_scale,
-            )
+            let dx = (cur_x as f64 - (s.window_phys_x as f64 + half_phys)) / s.window_scale;
+            let dy = (cur_y as f64 - (s.window_phys_y as f64 + half_phys)) / s.window_scale;
+            apply_hover_delta(&mut s, dx, dy)
         };
-        self.update_hover_local(dx, dy);
+        if changed {
+            self.runner.watch_wheel(label.as_deref(), direction);
+            self.emit();
+        }
     }
 
     pub fn update_hover_local_pos(&self, local_x: f64, local_y: f64) {
-        let (dx, dy) = {
-            let s = self.state.lock().unwrap();
-            (local_x - s.center_x, local_y - s.center_y)
-        };
-        self.update_hover_local(dx, dy);
-    }
-
-    fn update_hover_local(&self, dx: f64, dy: f64) {
         let (changed, label, direction) = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock_or_recover(&self.state);
             if !s.visible {
                 return;
             }
-            let next = wedge_index_at_size(dx, dy, s.items.len(), s.wheel_size);
-            if next != s.highlighted {
-                s.highlighted = next;
-                let lbl = next.and_then(|i| s.items.get(i).map(|it| it.label.clone()));
-                let dir = next
-                    .map(|i| {
-                        let count = s.items.len().max(1) as f64;
-                        ((i as f64) * 2.0 * PI / count - PI / 2.0).cos()
-                    })
-                    .unwrap_or(0.0);
-                (true, lbl, dir)
-            } else {
-                (false, None, 0.0)
-            }
+            let dx = local_x - s.center_x;
+            let dy = local_y - s.center_y;
+            apply_hover_delta(&mut s, dx, dy)
         };
         if changed {
             self.runner.watch_wheel(label.as_deref(), direction);
@@ -320,7 +375,7 @@ impl WheelController {
 
     pub fn set_highlighted(&self, index: Option<usize>) {
         let (changed, label, direction) = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock_or_recover(&self.state);
             let valid = index.filter(|&i| i < s.items.len());
             if valid != s.highlighted {
                 s.highlighted = valid;
@@ -344,7 +399,7 @@ impl WheelController {
             self.adopt_files(paths);
         }
         self.update_hover_local_pos(local_x, local_y);
-        let selected_idx = self.state.lock().unwrap().highlighted;
+        let selected_idx = lock_or_recover(&self.state).highlighted;
         if let Some(idx) = selected_idx {
             self.select_index(idx);
         } else {
@@ -354,7 +409,7 @@ impl WheelController {
 
     pub fn select_index(&self, idx: usize) {
         let (item, files) = {
-            let s = self.state.lock().unwrap();
+            let s = lock_or_recover(&self.state);
             let Some(item) = s.items.get(idx).cloned() else {
                 return;
             };
@@ -410,9 +465,12 @@ impl WheelController {
         }
     }
 
-    pub fn commit_or_hide_after_release(&self) {
+    pub fn commit_or_hide_after_release(&self, expected_gen: u64) {
         let (visible, interactive, highlighted) = {
-            let s = self.state.lock().unwrap();
+            let s = lock_or_recover(&self.state);
+            if s.present_gen != expected_gen {
+                return;
+            }
             (s.visible, s.interactive, s.highlighted)
         };
         if !visible || interactive {
@@ -427,19 +485,37 @@ impl WheelController {
 
     pub fn hide(&self) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = lock_or_recover(&self.state);
             if !s.visible {
                 return;
             }
             s.visible = false;
             s.interactive = false;
             s.highlighted = None;
+            s.present_gen = s.present_gen.wrapping_add(1);
         }
         if let Some(win) = self.app.get_webview_window("wheel") {
             let _ = win.hide();
         }
         self.runner.end_watching();
         self.emit();
+    }
+}
+
+fn apply_hover_delta(s: &mut WheelState, dx: f64, dy: f64) -> (bool, Option<String>, f64) {
+    let next = wedge_index_at_size(dx, dy, s.items.len(), s.wheel_size);
+    if next != s.highlighted {
+        s.highlighted = next;
+        let lbl = next.and_then(|i| s.items.get(i).map(|it| it.label.clone()));
+        let dir = next
+            .map(|i| {
+                let count = s.items.len().max(1) as f64;
+                ((i as f64) * 2.0 * PI / count - PI / 2.0).cos()
+            })
+            .unwrap_or(0.0);
+        (true, lbl, dir)
+    } else {
+        (false, None, 0.0)
     }
 }
 
@@ -455,76 +531,97 @@ fn default_hub_title(s: &WheelState) -> String {
     }
 }
 
-fn rebuild_items(s: &mut WheelState, cfg: &AppSettings) {
-    let count = s.files.len();
-    if count == 0 {
-        s.items.clear();
-        s.empty_detail = "Move the files over the wheel".into();
-        s.empty_message = if s.actions_mode {
-            "Drop here for actions".into()
-        } else if s.advanced {
-            "Drop here for tools".into()
-        } else {
-            "Drop here to convert".into()
-        };
-        return;
+fn item_pin_key(item: &RadialItem) -> &str {
+    match &item.action {
+        RadialAction::Convert { target } => target.key(),
+        RadialAction::Tool { tool } => tool.key(),
+        RadialAction::FileAction { action } => action.key(),
     }
-    s.empty_detail = if count == 1 {
-        file_name(std::path::Path::new(&s.files[0]))
+}
+
+fn compute_wheel_items(
+    files: &[String],
+    advanced: bool,
+    actions_mode: bool,
+    cfg: &AppSettings,
+) -> (Vec<RadialItem>, String, String) {
+    let count = files.len();
+    if count == 0 {
+        let empty_msg = if actions_mode {
+            "Drop here for actions"
+        } else if advanced {
+            "Drop here for tools"
+        } else {
+            "Drop here to convert"
+        };
+        return (
+            Vec::new(),
+            empty_msg.into(),
+            "Move the files over the wheel".into(),
+        );
+    }
+    let empty_detail = if count == 1 {
+        file_name(std::path::Path::new(&files[0]))
     } else {
         format!("{count} files")
     };
 
-    if s.actions_mode {
-        s.items = FileActionId::ALL
+    if actions_mode {
+        let items: Vec<RadialItem> = FileActionId::ALL
             .iter()
             .copied()
             .filter(|a| !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()))
             .map(RadialItem::from_file_action)
             .collect();
-        s.empty_message = "No file actions enabled".into();
-        return;
+        let ordered = apply_wheel_order(items, &cfg.pinned_wheel_actions, item_pin_key);
+        return (ordered, "No file actions enabled".into(), empty_detail);
     }
 
-    let formats: Vec<FileFormat> = s
-        .files
+    let formats: Vec<FileFormat> = files
         .iter()
         .filter_map(|p| FileFormat::detect(std::path::Path::new(p)))
         .collect();
     if formats.len() != count {
-        s.items.clear();
-        s.empty_message = "Selection includes unsupported files".into();
-        return;
+        return (
+            Vec::new(),
+            "Selection includes unsupported files".into(),
+            empty_detail,
+        );
     }
 
-    if s.advanced {
-        s.items = ToolID::available_for(&formats)
+    if advanced {
+        let items: Vec<RadialItem> = ToolID::available_for(&formats)
             .into_iter()
             .filter(|t| !cfg.hidden_wheel_tools.iter().any(|h| h == t.key()))
             .map(RadialItem::from_tool)
             .collect();
-        s.empty_message = "No tools enabled for this selection".into();
-    } else {
-        let mut items = Vec::new();
-        if formats.iter().all(|f| *f == FileFormat::Pdf) {
-            for t in [ToolID::AnnotatePDF, ToolID::MergePDF, ToolID::OrganizePDF, ToolID::SplitPDF] {
-                if t.applies_to(&formats) && !cfg.hidden_wheel_tools.iter().any(|h| h == t.key()) {
-                    items.push(RadialItem::from_tool(t));
-                }
-            }
-        }
-        for target in ConversionMatrix::common_targets(&formats) {
-            if !cfg.hidden_wheel_formats.iter().any(|h| h == target.key()) {
-                items.push(RadialItem::from_format(target));
-            }
-        }
-        s.items = items;
-        s.empty_message = if count > 1 {
-            "No shared conversion for these files".into()
-        } else {
-            "No conversions enabled or available".into()
-        };
+        let ordered = apply_wheel_order(items, &cfg.pinned_wheel_tools, item_pin_key);
+        return (ordered, "No tools enabled for this selection".into(), empty_detail);
     }
+
+    let mut items = Vec::new();
+    if formats.iter().all(|f| *f == FileFormat::Pdf) {
+        for t in [ToolID::AnnotatePDF, ToolID::MergePDF, ToolID::OrganizePDF, ToolID::SplitPDF] {
+            if t.applies_to(&formats) && !cfg.hidden_wheel_tools.iter().any(|h| h == t.key()) {
+                items.push(RadialItem::from_tool(t));
+            }
+        }
+    }
+    for target in ConversionMatrix::common_targets(&formats) {
+        if !cfg.hidden_wheel_formats.iter().any(|h| h == target.key()) {
+            items.push(RadialItem::from_format(target));
+        }
+    }
+    let mut combined_pins = Vec::with_capacity(cfg.pinned_wheel_tools.len() + cfg.pinned_wheel_formats.len());
+    combined_pins.extend(cfg.pinned_wheel_tools.iter().cloned());
+    combined_pins.extend(cfg.pinned_wheel_formats.iter().cloned());
+    let ordered = apply_wheel_order(items, &combined_pins, item_pin_key);
+    let empty_msg = if count > 1 {
+        "No shared conversion for these files"
+    } else {
+        "No conversions enabled or available"
+    };
+    (ordered, empty_msg.into(), empty_detail)
 }
 
 fn cursor_physical_pos(app: &AppHandle) -> (i32, i32) {
@@ -690,8 +787,15 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
         let mut press_time = Instant::now();
         let mut cached_files: Option<Vec<String>> = None;
         let mut lookup_in_flight = false;
+        let mut lookup_gen: u64 = 0;
 
-        let (sel_tx, sel_rx) = std::sync::mpsc::channel::<Vec<String>>();
+        // Cached settings snapshots refreshed via non-blocking try_read so settings writes
+        // can never stall the drag monitor polling loop.
+        let mut cached_enabled = read_or_recover(&settings).enable_drag_wheels;
+        let mut cached_hotkeys = read_or_recover(&settings).drag_hotkeys.clone();
+        let mut cached_excluded = read_or_recover(&settings).excluded_applications.clone();
+
+        let (sel_tx, sel_rx) = std::sync::mpsc::channel::<(u64, Vec<String>)>();
 
         loop {
             let sleep_ms = if wheel.is_visible() {
@@ -703,13 +807,20 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
             };
             std::thread::sleep(Duration::from_millis(sleep_ms));
 
-            while let Ok(found) = sel_rx.try_recv() {
-                lookup_in_flight = false;
-                cached_files = Some(found);
+            while let Ok((resp_gen, found)) = sel_rx.try_recv() {
+                if resp_gen == lookup_gen {
+                    lookup_in_flight = false;
+                    cached_files = Some(found);
+                }
             }
 
-            let enabled = settings.read().unwrap().enable_drag_wheels;
-            if !enabled {
+            if let Ok(cfg) = settings.try_read() {
+                cached_enabled = cfg.enable_drag_wheels;
+                cached_hotkeys = cfg.drag_hotkeys.clone();
+                cached_excluded = cfg.excluded_applications.clone();
+            }
+
+            if !cached_enabled {
                 if wheel.is_visible() && !wheel.is_interactive() {
                     wheel.hide();
                 }
@@ -727,11 +838,13 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                     handled = false;
                     cached_files = None;
                     lookup_in_flight = false;
+                    lookup_gen = lookup_gen.wrapping_add(1);
                     if wheel.is_visible() && !wheel.is_interactive() {
                         let wheel_clone = wheel.clone();
+                        let expected_gen = wheel.present_generation();
                         std::thread::spawn(move || {
                             std::thread::sleep(Duration::from_millis(140));
-                            wheel_clone.commit_or_hide_after_release();
+                            wheel_clone.commit_or_hide_after_release(expected_gen);
                         });
                     }
                 }
@@ -743,6 +856,7 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 handled = false;
                 cached_files = None;
                 lookup_in_flight = false;
+                lookup_gen = lookup_gen.wrapping_add(1);
                 press_time = Instant::now();
                 unsafe {
                     let _ = GetCursorPos(&mut press_origin);
@@ -762,13 +876,13 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 press_in_explorer =
                     press_is_desktop || matches!(cls_name.as_str(), "CabinetWClass" | "ExploreWClass");
 
-                // Check excluded app
+                // Check excluded app using cached snapshot (lock-free)
                 let mut pid = 0u32;
                 unsafe {
                     GetWindowThreadProcessId(fg, Some(&mut pid));
                 }
                 press_excluded = false;
-                if pid != 0 {
+                if pid != 0 && !cached_excluded.is_empty() {
                     if let Ok(proc_handle) =
                         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
                     {
@@ -786,8 +900,7 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                         {
                             let exe_lower =
                                 String::from_utf16_lossy(&exe_buf[..len as usize]).to_lowercase();
-                            let excluded = &settings.read().unwrap().excluded_applications;
-                            press_excluded = is_excluded_exe(&exe_lower, excluded);
+                            press_excluded = is_excluded_exe(&exe_lower, &cached_excluded);
                         }
                         let _ = unsafe { windows::Win32::Foundation::CloseHandle(proc_handle) };
                     }
@@ -810,7 +923,7 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
             let ctrl = held(VK_CONTROL.0 as i32);
             let alt = held(VK_MENU.0 as i32);
 
-            let hotkeys = settings.read().unwrap().drag_hotkeys.clone();
+            let hotkeys = &cached_hotkeys;
             let score_binding = |b: &crate::settings::DragKeyBinding| -> Option<u8> {
                 if !b.has_any_trigger() {
                     return None;
@@ -874,9 +987,10 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                     let tx = sel_tx.clone();
                     let hwnd_val = press_hwnd;
                     let is_desk = press_is_desktop;
+                    let my_gen = lookup_gen;
                     std::thread::spawn(move || {
                         let paths = query_explorer_selection(HWND(hwnd_val as *mut _), is_desk);
-                        let _ = tx.send(paths);
+                        let _ = tx.send((my_gen, paths));
                     });
                 }
 
