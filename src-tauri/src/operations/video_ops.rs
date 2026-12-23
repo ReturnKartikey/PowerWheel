@@ -1,7 +1,7 @@
 use crate::engines::{ffmpeg, image_engine, video_engine};
 use crate::models::{FileFormat, MediaInfoData, RedactionBox, RedactionStyle};
 use crate::paths::{file_name, stripped_base_name, unique_url};
-use crate::settings::CompressionPreset;
+use crate::settings::{CompressionPreset, HardwareAccel};
 use image::DynamicImage;
 use std::collections::HashSet;
 use std::fs;
@@ -87,11 +87,25 @@ pub fn trim(
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
+    trim_with_accel(source, start, end, destination, ffmpeg_path, HardwareAccel::Cpu, cancel, on_progress)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn trim_with_accel(
+    source: &Path,
+    start: f64,
+    end: f64,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
     if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
         return Err("Choose a valid trim range.".into());
     }
     let fmt = FileFormat::detect(source).unwrap_or(FileFormat::Mp4);
-    let mut args = vec![
+    let base_args = vec![
         "-ss".into(),
         ffmpeg::timecode(start),
         "-i".into(),
@@ -99,9 +113,19 @@ pub fn trim(
         "-t".into(),
         ffmpeg::timecode(end - start),
     ];
-    args.extend(video_engine::codec_arguments(fmt, None, None));
-    args.push(destination.to_string_lossy().to_string());
-    ffmpeg::run_streaming(ffmpeg_path, &args, "Trimming video", Some(end - start), cancel, on_progress)
+    video_engine::run_with_hw_fallback(
+        ffmpeg_path,
+        &base_args,
+        fmt,
+        None,
+        None,
+        destination,
+        hw_accel,
+        "Trimming video",
+        Some(end - start),
+        cancel,
+        on_progress,
+    )
 }
 
 pub fn split(
@@ -110,6 +134,20 @@ pub fn split(
     duration: f64,
     folder: &Path,
     ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<Vec<PathBuf>, String> {
+    split_with_accel(source, points, duration, folder, ffmpeg_path, HardwareAccel::Cpu, cancel, on_progress)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn split_with_accel(
+    source: &Path,
+    points: &[f64],
+    duration: f64,
+    folder: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<Vec<PathBuf>, String> {
@@ -140,7 +178,7 @@ pub fn split(
         let part_cb = |p: f64| {
             on_progress((i as f64 + p) / count as f64);
         };
-        trim(source, start, end, &out, ffmpeg_path, cancel, &part_cb)?;
+        trim_with_accel(source, start, end, &out, ffmpeg_path, hw_accel, cancel, &part_cb)?;
         outputs.push(out);
     }
     Ok(outputs)
@@ -159,13 +197,44 @@ pub fn crop(
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
+    crop_with_accel(
+        source,
+        x,
+        y,
+        w,
+        h,
+        out_w,
+        out_h,
+        destination,
+        ffmpeg_path,
+        HardwareAccel::Cpu,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn crop_with_accel(
+    source: &Path,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    out_w: Option<u32>,
+    out_h: Option<u32>,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
     let ew = (w / 2 * 2).max(2);
     let eh = (h / 2 * 2).max(2);
     let mut filters = vec![format!("crop={ew}:{eh}:{x}:{y}")];
     if let (Some(ow), Some(oh)) = (out_w, out_h) {
         filters.push(format!("scale={}:{}", (ow / 2 * 2).max(2), (oh / 2 * 2).max(2)));
     }
-    video_engine::ffmpeg_convert(
+    video_engine::ffmpeg_convert_with_accel(
         ffmpeg_path,
         source,
         destination,
@@ -173,6 +242,7 @@ pub fn crop(
         &filters,
         None,
         None,
+        hw_accel,
         cancel,
         on_progress,
     )
@@ -205,6 +275,29 @@ pub fn change_speed(
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
+    change_speed_with_accel(
+        source,
+        factor,
+        preserve_pitch,
+        destination,
+        ffmpeg_path,
+        HardwareAccel::Cpu,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn change_speed_with_accel(
+    source: &Path,
+    factor: f64,
+    preserve_pitch: bool,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
     if !factor.is_finite() || factor <= 0.0 {
         return Err("Speed must be greater than zero.".into());
     }
@@ -222,24 +315,45 @@ pub fn change_speed(
         None
     };
 
-    let mut args = vec![
+    let mut base_args = vec![
         "-i".to_string(),
         source.to_string_lossy().to_string(),
         "-vf".to_string(),
         v_filter,
     ];
     if info.has_audio {
-        args.extend(["-af".into(), a_filter]);
+        base_args.extend(["-af".into(), a_filter]);
     }
-    args.extend(video_engine::codec_arguments(FileFormat::Mp4, None, None));
-    args.push(destination.to_string_lossy().to_string());
-    ffmpeg::run_streaming(ffmpeg_path, &args, "Changing speed", duration, cancel, on_progress)
+    video_engine::run_with_hw_fallback(
+        ffmpeg_path,
+        &base_args,
+        FileFormat::Mp4,
+        None,
+        None,
+        destination,
+        hw_accel,
+        "Changing speed",
+        duration,
+        cancel,
+        on_progress,
+    )
 }
 
 pub fn join_videos(
     sources: &[PathBuf],
     destination: &Path,
     ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    join_videos_with_accel(sources, destination, ffmpeg_path, HardwareAccel::Cpu, cancel, on_progress)
+}
+
+pub fn join_videos_with_accel(
+    sources: &[PathBuf],
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
@@ -250,13 +364,13 @@ pub fn join_videos(
     let w = (first.width.max(320) / 2 * 2).max(2);
     let h = (first.height.max(240) / 2 * 2).max(2);
 
-    let mut args = Vec::new();
+    let mut base_args = Vec::new();
     let mut filter = String::new();
     let mut total_dur = 0.0_f64;
 
     for (idx, path) in sources.iter().enumerate() {
-        args.push("-i".into());
-        args.push(path.to_string_lossy().to_string());
+        base_args.push("-i".into());
+        base_args.push(path.to_string_lossy().to_string());
         let info = probe_media_info(path, ffmpeg_path);
         total_dur += info.duration;
         filter.push_str(&format!(
@@ -278,13 +392,16 @@ pub fn join_videos(
     }
     filter.push_str(&format!("concat=n={}:v=1:a=1[v][a]", sources.len()));
 
-    args.extend(["-filter_complex".into(), filter, "-map".into(), "[v]".into(), "-map".into(), "[a]".into()]);
-    args.extend(video_engine::codec_arguments(FileFormat::Mp4, None, None));
-    args.push(destination.to_string_lossy().to_string());
+    base_args.extend(["-filter_complex".into(), filter, "-map".into(), "[v]".into(), "-map".into(), "[a]".into()]);
 
-    ffmpeg::run_streaming(
+    video_engine::run_with_hw_fallback(
         ffmpeg_path,
-        &args,
+        &base_args,
+        FileFormat::Mp4,
+        None,
+        None,
+        destination,
+        hw_accel,
         "Joining videos",
         if total_dur > 0.0 { Some(total_dur) } else { None },
         cancel,
@@ -314,6 +431,18 @@ pub fn redact(
     redactions: &[RedactionBox],
     destination: &Path,
     ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    redact_with_accel(source, redactions, destination, ffmpeg_path, HardwareAccel::Cpu, cancel, on_progress)
+}
+
+pub fn redact_with_accel(
+    source: &Path,
+    redactions: &[RedactionBox],
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
@@ -355,7 +484,7 @@ pub fn redact(
         }
     }
 
-    video_engine::ffmpeg_convert(
+    video_engine::ffmpeg_convert_with_accel(
         ffmpeg_path,
         source,
         destination,
@@ -363,6 +492,7 @@ pub fn redact(
         &filters,
         None,
         None,
+        hw_accel,
         cancel,
         on_progress,
     )
@@ -374,6 +504,29 @@ pub fn compress(
     target_bytes: Option<u64>,
     destination: &Path,
     ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    compress_with_accel(
+        source,
+        preset,
+        target_bytes,
+        destination,
+        ffmpeg_path,
+        HardwareAccel::Cpu,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compress_with_accel(
+    source: &Path,
+    preset: CompressionPreset,
+    target_bytes: Option<u64>,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
@@ -390,7 +543,7 @@ pub fn compress(
             if scale < 1.0 {
                 filters.push(format!("scale=trunc(iw*{scale}/2)*2:trunc(ih*{scale}/2)*2"));
             }
-            return video_engine::ffmpeg_convert(
+            return video_engine::ffmpeg_convert_with_accel(
                 ffmpeg_path,
                 source,
                 destination,
@@ -398,6 +551,7 @@ pub fn compress(
                 &filters,
                 Some(video_bits),
                 Some(audio_bits as u32),
+                hw_accel,
                 cancel,
                 on_progress,
             );
@@ -415,7 +569,7 @@ pub fn compress(
     if scale < 1.0 {
         filters.push(format!("scale=trunc(iw*{scale}/2)*2:trunc(ih*{scale}/2)*2"));
     }
-    video_engine::ffmpeg_convert(
+    video_engine::ffmpeg_convert_with_accel(
         ffmpeg_path,
         source,
         destination,
@@ -423,6 +577,7 @@ pub fn compress(
         &filters,
         Some(vbr),
         Some(preset.audio_bitrate()),
+        hw_accel,
         cancel,
         on_progress,
     )
