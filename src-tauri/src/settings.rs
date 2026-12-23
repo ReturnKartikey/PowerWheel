@@ -216,6 +216,9 @@ pub struct AppSettings {
     pub hidden_wheel_formats: Vec<String>,
     pub hidden_wheel_tools: Vec<String>,
     pub hidden_wheel_actions: Vec<String>,
+    pub pinned_wheel_formats: Vec<String>,
+    pub pinned_wheel_tools: Vec<String>,
+    pub pinned_wheel_actions: Vec<String>,
     pub jpeg_quality: f64,
     pub appearance_mode: AppearanceMode,
     pub sync_windows_accent: bool,
@@ -254,6 +257,9 @@ impl Default for AppSettings {
             hidden_wheel_formats: Vec::new(),
             hidden_wheel_tools: Vec::new(),
             hidden_wheel_actions: Vec::new(),
+            pinned_wheel_formats: Vec::new(),
+            pinned_wheel_tools: Vec::new(),
+            pinned_wheel_actions: Vec::new(),
             jpeg_quality: 0.90,
             appearance_mode: AppearanceMode::System,
             sync_windows_accent: false,
@@ -522,8 +528,13 @@ mod tests {
 
         let mut enabled = AppSettings::default();
         enabled.delete_original_after_conversion = true;
+        enabled.pinned_wheel_formats = vec!["jpg".into(), "pdf".into()];
+        enabled.pinned_wheel_tools = vec!["mergePDF".into()];
         let json = serde_json::to_string(&enabled).expect("serialize settings");
         let parsed: AppSettings = serde_json::from_str(&json).expect("deserialize settings");
         assert!(parsed.delete_original_after_conversion);
+        assert_eq!(parsed.pinned_wheel_formats, vec!["jpg", "pdf"]);
+        assert_eq!(parsed.pinned_wheel_tools, vec!["mergePDF"]);
+        assert!(legacy.pinned_wheel_formats.is_empty());
     }
 }
