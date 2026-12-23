@@ -286,11 +286,13 @@ impl JobRunner {
             };
             let cfg_clone = cfg.clone();
 
+            let input_bytes = std::fs::metadata(&valid_src).map(|m| m.len()).ok();
             let job_id = self.enqueue_with_reserved(
                 &title,
                 &detail,
                 &symbol,
                 Some(dest.clone()),
+                input_bytes,
                 Box::new(move |cancel, on_progress| {
                     let out = engines::convert_file(ConversionRequest {
                         source: &valid_src,
@@ -326,7 +328,18 @@ impl JobRunner {
     }
 
     pub fn enqueue(&self, title: &str, detail: &str, symbol: &str, work: WorkFn) -> String {
-        self.enqueue_with_reserved(title, detail, symbol, None, work)
+        self.enqueue_with_reserved(title, detail, symbol, None, None, work)
+    }
+
+    pub fn enqueue_with_input_bytes(
+        &self,
+        title: &str,
+        detail: &str,
+        symbol: &str,
+        input_bytes: Option<u64>,
+        work: WorkFn,
+    ) -> String {
+        self.enqueue_with_reserved(title, detail, symbol, None, input_bytes, work)
     }
 
     fn enqueue_with_reserved(
@@ -335,6 +348,7 @@ impl JobRunner {
         detail: &str,
         symbol: &str,
         reserved_dest: Option<PathBuf>,
+        input_bytes: Option<u64>,
         work: WorkFn,
     ) -> String {
         let id = Uuid::new_v4().to_string();
@@ -354,6 +368,8 @@ impl JobRunner {
                 progress: 0.0,
                 status: JobStatus::Waiting,
                 outputs: vec![],
+                input_bytes,
+                output_bytes: None,
             });
             s.companion = CompanionStatePayload {
                 phase: CompanionPhase::Received,
@@ -449,6 +465,15 @@ impl JobRunner {
                             &format!("done id={id} title='{}' outputs={}", j.title, outs.len()),
                         );
                         j.outputs = outs.iter().map(|p| p.to_string_lossy().to_string()).collect();
+                        let out_sum: u64 = outs
+                            .iter()
+                            .filter_map(|p| std::fs::metadata(p).ok())
+                            .filter(|m| m.is_file())
+                            .map(|m| m.len())
+                            .sum();
+                        if out_sum > 0 {
+                            j.output_bytes = Some(out_sum);
+                        }
                         j.progress = 1.0;
                         j.status = JobStatus::Done;
                         reveal_paths = outs;
