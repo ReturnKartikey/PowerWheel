@@ -16,32 +16,10 @@ import {
 import React, { useEffect, useId, useRef, useState } from "react";
 import { fileBaseName } from "../../types/formats";
 import type { RectNorm, RedactionBox } from "../../types/models";
+import { moveItem, reorderItem } from "../../utils/listOrder";
+import { formatTimecode } from "../../utils/formatting";
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let val = bytes;
-  let idx = 0;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
-}
-
-export function formatTimecode(seconds: number, tenths = true): string {
-  const clamped = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
-  const hrs = Math.floor(clamped / 3600);
-  const mins = Math.floor((clamped % 3600) / 60);
-  const secs = clamped % 60;
-  const secStr = tenths
-    ? secs.toFixed(1).padStart(4, "0")
-    : Math.floor(secs).toString().padStart(2, "0");
-  if (hrs > 0) {
-    return `${hrs}:${mins.toString().padStart(2, "0")}:${secStr}`;
-  }
-  return `${mins}:${secStr}`;
-}
+export { formatBytes, formatTimecode } from "../../utils/formatting";
 
 export function closeToolSession(sessionId: string): void {
   void invoke("cmd_close_tool_window", { sessionId });
@@ -610,10 +588,7 @@ export function OrderedFileList({
   const move = (idx: number, delta: number) => {
     const target = idx + delta;
     if (target < 0 || target >= files.length) return;
-    const next = [...files];
-    const [item] = next.splice(idx, 1);
-    next.splice(target, 0, item);
-    onChange(next);
+    onChange(moveItem(files, idx, delta));
   };
 
   useEffect(() => {
@@ -648,10 +623,7 @@ export function OrderedFileList({
       const from = dragIdxRef.current;
       const to = overIdxRef.current;
       if (from !== null && to !== null && from !== to) {
-        const next = [...filesRef.current];
-        const [item] = next.splice(from, 1);
-        next.splice(to, 0, item);
-        onChange(next);
+        onChange(reorderItem(filesRef.current, from, to));
       }
       dragIdxRef.current = null;
       overIdxRef.current = null;
