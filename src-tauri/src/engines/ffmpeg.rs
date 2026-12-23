@@ -153,6 +153,24 @@ pub fn check_health(configured: &str) -> FFmpegHealth {
 }
 
 pub fn available_encoders(exe: &Path) -> HashSet<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::SystemTime;
+
+    type Cache = HashMap<PathBuf, (Option<SystemTime>, HashSet<String>)>;
+    static ENCODER_CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+
+    let key = exe.to_path_buf();
+    let mtime = fs::metadata(exe).and_then(|m| m.modified()).ok();
+    let cache = ENCODER_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((cached_mtime, cached_set)) = guard.get(&key) {
+            if *cached_mtime == mtime {
+                return cached_set.clone();
+            }
+        }
+    }
+
     let Ok(output) = new_cmd(exe).args(["-hide_banner", "-encoders"]).output() else {
         return HashSet::new();
     };
@@ -160,7 +178,8 @@ pub fn available_encoders(exe: &Path) -> HashSet<String> {
         return HashSet::new();
     }
     let text = String::from_utf8_lossy(&output.stdout);
-    text.lines()
+    let parsed: HashSet<String> = text
+        .lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
             let flags = parts.next()?;
@@ -171,7 +190,12 @@ pub fn available_encoders(exe: &Path) -> HashSet<String> {
                 None
             }
         })
-        .collect()
+        .collect();
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, (mtime, parsed.clone()));
+    }
+    parsed
 }
 
 pub fn summarize_output(output: &str) -> String {
