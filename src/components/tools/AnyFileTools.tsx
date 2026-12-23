@@ -3,6 +3,7 @@ import { Search, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fileBaseName } from "../../types/formats";
 import type { AppSettings, CompressionPreset, MetadataField, ToolSessionPayload } from "../../types/models";
+import { estimateCompressedSize } from "../../utils/formatting";
 import {
   CheckboxControl,
   closeToolSession,
@@ -23,7 +24,12 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
   const [useTargetSize, setUseTargetSize] = useState(false);
   const [targetMb, setTargetMb] = useState<number>(2);
   const [totalBytes, setTotalBytes] = useState<number>(0);
+  const [pdfPages, setPdfPages] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const isPdfSelection =
+    session.files.length > 0 &&
+    session.files.every((p) => p.toLowerCase().endsWith(".pdf"));
 
   useEffect(() => {
     invoke<AppSettings>("get_settings")
@@ -37,25 +43,56 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
         setTotalBytes(res.entries.reduce((acc, e) => acc + (e.size || 0), 0));
       })
       .catch(() => {});
-  }, [session.files]);
+    if (isPdfSelection) {
+      let cancelled = false;
+      Promise.all(
+        session.files.map((path) =>
+          invoke<number>("cmd_get_pdf_page_count", { path }).catch(() => 0),
+        ),
+      ).then((counts) => {
+        if (!cancelled) {
+          const sum = counts.reduce((a, b) => a + b, 0);
+          setPdfPages(sum > 0 ? sum : null);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [session.files, isPdfSelection]);
+
+  const targetBytesVal =
+    useTargetSize && targetMb > 0 ? Math.round(targetMb * 1024 * 1024) : null;
+  const estimate = estimateCompressedSize(
+    totalBytes,
+    preset,
+    resizeLongEdge,
+    targetBytesVal,
+    isPdfSelection,
+  );
 
   const subtitle =
     session.files.length === 1
-      ? `${fileBaseName(session.files[0])} · ${formatBytes(totalBytes)}`
-      : `${session.files.length} files · ${formatBytes(totalBytes)} total`;
+      ? `${fileBaseName(session.files[0])} · ${formatBytes(totalBytes)}${pdfPages ? ` · ${pdfPages} page${pdfPages === 1 ? "" : "s"}` : ""}`
+      : `${session.files.length} files · ${formatBytes(totalBytes)} total${pdfPages ? ` · ${pdfPages} pages` : ""}`;
 
   const apply = async () => {
     setBusy(true);
-    const targetBytes =
-      useTargetSize && targetMb > 0 ? Math.round(targetMb * 1024 * 1024) : null;
     await invoke("cmd_run_compress", {
       files: session.files,
       preset,
       resizeLongEdge,
-      targetBytes,
+      targetBytes: targetBytesVal,
     });
     closeToolSession(session.sessionId);
   };
+
+  const footerSummary = [
+    pdfPages ? `${pdfPages} ${pdfPages === 1 ? "page" : "pages"}` : null,
+    estimate ? `Est. ${estimate.label}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <FormShell
@@ -65,7 +102,11 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
       onApply={apply}
       onCancel={() => closeToolSession(session.sessionId)}
       busy={busy}
-      footerLeft={useTargetSize ? `Max ${targetMb} MB` : undefined}
+      footerLeft={
+        footerSummary ? (
+          <span className="ot-tabular">{footerSummary}</span>
+        ) : undefined
+      }
     >
       <div className="ot-card p-5 space-y-3">
         <div className="text-[12px] font-semibold uppercase tracking-wider text-[var(--ot-ink-muted)]">
@@ -164,6 +205,17 @@ export function CompressTool({ session }: { session: ToolSessionPayload }) {
           />
         )}
       </div>
+      {estimate && (
+        <div className="ot-card px-5 py-3.5 flex items-center justify-between gap-3">
+          <div className="text-[13px] text-[var(--ot-ink-muted)]">
+            {isPdfSelection ? "Estimated PDF output" : "Estimated output"}
+            {pdfPages ? ` (${pdfPages} ${pdfPages === 1 ? "page" : "pages"})` : ""}
+          </div>
+          <div className="text-[13.5px] font-semibold ot-tabular text-[var(--ot-ink)]">
+            {formatBytes(totalBytes)} → {estimate.label}
+          </div>
+        </div>
+      )}
     </FormShell>
   );
 }
