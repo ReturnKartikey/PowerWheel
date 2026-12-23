@@ -17,6 +17,10 @@
 </p>
 
 <p align="center">
+  <a href="https://powerwheel.pages.dev/"><strong>Website</strong></a>
+  ·
+  <a href="https://powerwheel.pages.dev/docs/"><strong>Docs</strong></a>
+  ·
   <a href="https://github.com/ReturnKartikey/PowerWheel/releases/latest"><strong>Download Latest Release</strong></a>
   ·
   <a href="https://github.com/ReturnKartikey/PowerWheel/issues">Report a Bug</a>
