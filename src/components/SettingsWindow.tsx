@@ -7,6 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
   Check,
@@ -32,6 +33,7 @@ import {
   Package,
   Paintbrush,
   PanelBottom,
+  Pin,
   PlusCircle,
   Power,
   RefreshCw,
@@ -65,9 +67,10 @@ import { BrandHeroTile, BrandLogo, type SettingsTab } from "./BrandArtwork";
 import { CustomSelect } from "./CustomSelect";
 import { useWindowMaximized, WindowTitlebar } from "./WindowTitlebar";
 import { syncThemeAndAccent } from "../utils/accent";
+import { movePinnedKey, toggleHiddenKey, togglePinnedKey } from "../utils/listOrder";
 
 const REPO_URL = "https://github.com/ReturnKartikey/PowerWheel";
-const DOCS_URL = `${REPO_URL}#readme`;
+const DOCS_URL = "https://powerwheel.pages.dev/docs/";
 const FEEDBACK_EMAIL = "kartikeynegi2000@gmail.com";
 
 const TABS: { id: SettingsTab; title: string; subtitle: string; Icon: typeof SettingsIcon }[] = [
@@ -102,8 +105,7 @@ const SEARCH_INDEX: SearchEntry[] = [
   { id: "excluded-apps", tab: "general", tabLabel: "General", title: "Excluded applications", description: "Disable drag wheels when drags begin inside specific .exe applications.", keywords: "exclude ignore blacklist photoshop exe running app" },
   { id: "theme", tab: "appearance", tabLabel: "Appearance", title: "Theme", description: "Switch between System, Light, and Dark color schemes.", keywords: "theme dark light system appearance color" },
   { id: "windows-accent", tab: "appearance", tabLabel: "Appearance", title: "Sync with Windows accent color", description: "Match buttons, switches, radial wheels, and highlights to your Windows accent color.", keywords: "accent color windows sync orange theme highlight" },
-  { id: "floating-hud", tab: "appearance", tabLabel: "Appearance", title: "Floating progress island", description: "Show or turn off the floating overlay HUD during conversions and tasks.", keywords: "island hud progress off hide disable floating" },
-  { id: "progress-style", tab: "appearance", tabLabel: "Appearance", title: "Progress indicator", description: "Choose Corner status card or Top-center animated pill.", keywords: "progress island pill card corner top hud floating" },
+  { id: "progress-style", tab: "appearance", tabLabel: "Appearance", title: "Progress indicator", description: "Choose Off, Corner status card, or Top-center animated pill.", keywords: "progress island pill card corner top hud floating off hide disable" },
   { id: "island-surface", tab: "appearance", tabLabel: "Appearance", title: "Island surface", description: "Pure black or translucent Glass surface for the notch pill.", keywords: "notch island glass black surface backdrop" },
   { id: "wheel-style", tab: "appearance", tabLabel: "Appearance", title: "Wheel style", description: "Choose Precision dial or Rounded petals geometry for Explorer radial wheels.", keywords: "wheel style precision dial rounded petals geometry" },
   { id: "wheel-size", tab: "appearance", tabLabel: "Appearance", title: "Wheel size", description: "Resize the radial wheel diameter (280px to 560px).", keywords: "wheel size resize scale diameter bigger smaller" },
@@ -319,7 +321,6 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
   const wheelSwitchId = useId();
   const explorerCtxSwitchId = useId();
   const syncAccentSwitchId = useId();
-  const floatingIslandSwitchId = useId();
   const aboutAutoUpdateSwitchId = useId();
   const updateChannelId = useId();
   const wheelHintsSwitchId = useId();
@@ -1179,55 +1180,55 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         </SettingRow>
 
                         <SettingRow
-                          icon={<PanelBottom size={17} strokeWidth={1.75} />}
-                          title="Floating progress island"
-                          description="Show a compact floating overlay HUD while conversions and tools run."
-                          htmlFor={floatingIslandSwitchId}
+                          icon={<Sparkles size={17} strokeWidth={1.75} />}
+                          title="Progress indicator"
+                          description={
+                            !(settings.showProgressIsland ?? true)
+                              ? "Floating progress island is turned off."
+                              : settings.progressStyle === "card"
+                                ? "Compact corner status card with progress and actions."
+                                : "Top-center companion notch pill with live file progress."
+                          }
                         >
-                          <SwitchToggle
-                            id={floatingIslandSwitchId}
-                            checked={settings.showProgressIsland ?? true}
-                            label="Floating progress island"
-                            onChange={(checked) => updateSettings({ showProgressIsland: checked })}
+                          <SegmentedControl
+                            value={
+                              !(settings.showProgressIsland ?? true)
+                                ? "off"
+                                : settings.progressStyle
+                            }
+                            options={[
+                              ["off", "Off"],
+                              ["card", "Corner"],
+                              ["pill", "Top"],
+                            ]}
+                            onChange={(val) => {
+                              if (val === "off") {
+                                updateSettings({ showProgressIsland: false });
+                              } else {
+                                updateSettings({
+                                  showProgressIsland: true,
+                                  progressStyle: val,
+                                });
+                              }
+                            }}
                           />
                         </SettingRow>
 
                         {(settings.showProgressIsland ?? true) && (
-                          <>
-                            <SettingRow
-                              icon={<Sparkles size={17} strokeWidth={1.75} />}
-                              title="Progress indicator"
-                              description={
-                                settings.progressStyle === "card"
-                                  ? "Compact corner status card with progress and actions."
-                                  : "Top-center companion notch pill with live file progress."
-                              }
-                            >
-                              <SegmentedControl
-                                value={settings.progressStyle}
-                                options={[
-                                  ["card", "Corner"],
-                                  ["pill", "Top"],
-                                ]}
-                                onChange={(progressStyle) => updateSettings({ progressStyle })}
-                              />
-                            </SettingRow>
-
-                            <SettingRow
-                              icon={<Layers size={17} strokeWidth={1.75} />}
-                              title="Island surface"
-                              description="Solid matte obsidian or translucent acrylic glass notch material."
-                            >
-                              <SegmentedControl
-                                value={settings.notchSurface}
-                                options={[
-                                  ["black", "Pure black"],
-                                  ["glass", "Glass"],
-                                ]}
-                                onChange={(notchSurface) => updateSettings({ notchSurface })}
-                              />
-                            </SettingRow>
-                          </>
+                          <SettingRow
+                            icon={<Layers size={17} strokeWidth={1.75} />}
+                            title="Island surface"
+                            description="Solid matte obsidian or translucent acrylic glass notch material."
+                          >
+                            <SegmentedControl
+                              value={settings.notchSurface}
+                              options={[
+                                ["black", "Pure black"],
+                                ["glass", "Glass"],
+                              ]}
+                              onChange={(notchSurface) => updateSettings({ notchSurface })}
+                            />
+                          </SettingRow>
                         )}
                       </section>
                     </div>
@@ -1259,26 +1260,50 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                           <label htmlFor="wheel-size-slider" className="text-[13.5px] font-medium shrink-0">
                             Wheel size
                           </label>
-                          <input
-                            id="wheel-size-slider"
-                            type="range"
-                            min={280}
-                            max={560}
-                            step={10}
-                            value={settings.wheelSize ?? 380}
-                            onChange={(e) => updateSettings({ wheelSize: parseInt(e.target.value, 10) || 380 })}
-                            style={{
-                              background: `linear-gradient(to right, var(--ot-accent) ${Math.round(
-                                (((settings.wheelSize ?? 380) - 280) / 280) * 100
-                              )}%, var(--ot-surface-high) ${Math.round(
-                                (((settings.wheelSize ?? 380) - 280) / 280) * 100
-                              )}%)`,
-                            }}
-                            className="ot-range flex-1 min-w-[140px]"
-                          />
-                          <span className="w-14 text-right text-[13px] ot-mono font-semibold shrink-0">
-                            {settings.wheelSize ?? 380}px
-                          </span>
+                          <div className="relative flex-1 min-w-[140px] flex items-center">
+                            <span
+                              aria-hidden="true"
+                              title="Default: 380px"
+                              className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[2px] h-3 rounded-full bg-[var(--ot-ink-muted)]/60 z-0"
+                              style={{ left: `${((380 - 280) / 280) * 100}%` }}
+                            />
+                            <input
+                              id="wheel-size-slider"
+                              type="range"
+                              min={280}
+                              max={560}
+                              step={10}
+                              value={settings.wheelSize ?? 380}
+                              onChange={(e) => updateSettings({ wheelSize: parseInt(e.target.value, 10) || 380 })}
+                              style={{
+                                background: `linear-gradient(to right, var(--ot-accent) ${Math.round(
+                                  (((settings.wheelSize ?? 380) - 280) / 280) * 100
+                                )}%, var(--ot-surface-high) ${Math.round(
+                                  (((settings.wheelSize ?? 380) - 280) / 280) * 100
+                                )}%)`,
+                              }}
+                              className="ot-range w-full relative z-10"
+                            />
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="w-14 text-right text-[13px] ot-mono font-semibold ot-tabular">
+                              {settings.wheelSize ?? 380}px
+                            </span>
+                            {(settings.wheelSize ?? 380) === 380 ? (
+                              <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded border border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-muted)]">
+                                Default
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => updateSettings({ wheelSize: 380 })}
+                                aria-label="Reset wheel size to default 380px"
+                                className="text-[10.5px] font-medium px-1.5 py-0.5 rounded border border-[var(--ot-control-border)] text-[var(--ot-accent-text)] hover:bg-[var(--ot-accent-soft)] ot-btn"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <SettingRow
@@ -1338,6 +1363,9 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                               hiddenWheelFormats: [],
                               hiddenWheelTools: [],
                               hiddenWheelActions: [],
+                              pinnedWheelFormats: [],
+                              pinnedWheelTools: [],
+                              pinnedWheelActions: [],
                             })
                           }
                           className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ot-accent-text)] hover:underline"
@@ -1370,98 +1398,197 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             ))}
                           </div>
                           <span className="text-[11.5px] text-[var(--ot-ink-muted)]">
-                            Click to show or hide items in Explorer drag wheels
+                            Toggle visibility or pin items to top wheel slots
                           </span>
                         </div>
 
-                        {wheelCustomTab === "formats" && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {Object.values(FORMAT_META)
-                              .filter((m) => m.id !== "rar")
-                              .map((m) => {
-                                const hidden = (settings.hiddenWheelFormats ?? []).includes(m.id);
-                                return (
-                                  <button
-                                    key={m.id}
-                                    type="button"
-                                    onClick={() => {
-                                      const cur = settings.hiddenWheelFormats ?? [];
-                                      const next = hidden
-                                        ? cur.filter((x) => x !== m.id)
-                                        : [...cur, m.id];
-                                      updateSettings({ hiddenWheelFormats: next });
-                                    }}
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[12px] font-medium ot-mono border ot-btn ${
-                                      !hidden
-                                        ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent-text)]"
-                                        : "border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-subtle)] opacity-65"
-                                    }`}
-                                  >
-                                    {!hidden && <Check size={12} strokeWidth={2.5} />}
-                                    <span>{m.displayName}</span>
-                                  </button>
-                                );
-                              })}
-                          </div>
-                        )}
+                        {(() => {
+                          const allItems =
+                            wheelCustomTab === "formats"
+                              ? Object.values(FORMAT_META)
+                                  .filter((m) => m.id !== "rar")
+                                  .map((m) => ({ key: m.id, label: m.displayName, mono: true }))
+                              : wheelCustomTab === "tools"
+                                ? Object.values(TOOLS_META).map((t) => ({
+                                    key: t.id,
+                                    label: t.title,
+                                    mono: false,
+                                  }))
+                                : FILE_ACTIONS.map((a) => ({
+                                    key: a.id,
+                                    label: a.label,
+                                    mono: false,
+                                  }));
+                          const hiddenList =
+                            wheelCustomTab === "formats"
+                              ? (settings.hiddenWheelFormats ?? [])
+                              : wheelCustomTab === "tools"
+                                ? (settings.hiddenWheelTools ?? [])
+                                : (settings.hiddenWheelActions ?? []);
+                          const pinnedList =
+                            wheelCustomTab === "formats"
+                              ? (settings.pinnedWheelFormats ?? [])
+                              : wheelCustomTab === "tools"
+                                ? (settings.pinnedWheelTools ?? [])
+                                : (settings.pinnedWheelActions ?? []);
 
-                        {wheelCustomTab === "tools" && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {Object.values(TOOLS_META).map((t) => {
-                              const hidden = (settings.hiddenWheelTools ?? []).includes(t.id);
-                              return (
-                                <button
-                                  key={t.id}
-                                  type="button"
-                                  onClick={() => {
-                                    const cur = settings.hiddenWheelTools ?? [];
-                                    const next = hidden
-                                      ? cur.filter((x) => x !== t.id)
-                                      : [...cur, t.id];
-                                    updateSettings({ hiddenWheelTools: next });
-                                  }}
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[6px] text-[12px] font-medium border ot-btn ${
-                                    !hidden
-                                      ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent-text)]"
-                                      : "border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-subtle)] opacity-65"
-                                  }`}
-                                >
-                                  {!hidden && <Check size={12} strokeWidth={2.5} />}
-                                  <span>{t.title}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                          const patchHidden = (next: string[]) =>
+                            updateSettings(
+                              wheelCustomTab === "formats"
+                                ? { hiddenWheelFormats: next }
+                                : wheelCustomTab === "tools"
+                                  ? { hiddenWheelTools: next }
+                                  : { hiddenWheelActions: next },
+                            );
+                          const patchPinned = (next: string[]) =>
+                            updateSettings(
+                              wheelCustomTab === "formats"
+                                ? { pinnedWheelFormats: next }
+                                : wheelCustomTab === "tools"
+                                  ? { pinnedWheelTools: next }
+                                  : { pinnedWheelActions: next },
+                            );
 
-                        {wheelCustomTab === "actions" && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {FILE_ACTIONS.map((a) => {
-                              const hidden = (settings.hiddenWheelActions ?? []).includes(a.id);
-                              return (
-                                <button
-                                  key={a.id}
-                                  type="button"
-                                  onClick={() => {
-                                    const cur = settings.hiddenWheelActions ?? [];
-                                    const next = hidden
-                                      ? cur.filter((x) => x !== a.id)
-                                      : [...cur, a.id];
-                                    updateSettings({ hiddenWheelActions: next });
-                                  }}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] text-[12.5px] font-medium border ot-btn ${
-                                    !hidden
-                                      ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent-text)]"
-                                      : "border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-subtle)] opacity-65"
-                                  }`}
-                                >
-                                  {!hidden && <Check size={12} strokeWidth={2.5} />}
-                                  <span>{a.label}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                          const labelMap = new Map<string, string>(allItems.map((it) => [it.key, it.label]));
+                          const validPinned: string[] = pinnedList.filter((k) => labelMap.has(k));
+
+                          return (
+                            <>
+                              {validPinned.length > 0 && (
+                                <div className="rounded-[8px] border border-[var(--ot-card-border)] bg-[var(--ot-surface-low)] p-2.5 flex flex-col gap-2">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ot-ink-muted)] inline-flex items-center gap-1.5">
+                                      <Pin size={11} className="text-[var(--ot-accent)]" />
+                                      Pinned slot order
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => patchPinned([])}
+                                      className="text-[11px] font-medium text-[var(--ot-ink-muted)] hover:text-[var(--ot-ink)]"
+                                    >
+                                      Clear pins
+                                    </button>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {validPinned.map((key, idx) => {
+                                      const lbl = labelMap.get(key) ?? key;
+                                      return (
+                                        <div
+                                          key={key}
+                                          className="inline-flex items-center gap-1 pl-1.5 pr-1 py-1 rounded-[6px] border border-[var(--ot-accent)]/40 bg-[var(--ot-accent-soft)] text-[12px] font-medium"
+                                        >
+                                          <span className="w-4 h-4 rounded bg-[var(--ot-accent)] text-[var(--ot-on-accent)] text-[10px] font-semibold flex items-center justify-center ot-tabular">
+                                            {idx + 1}
+                                          </span>
+                                          <span className="px-0.5 text-[var(--ot-ink)]">{lbl}</span>
+                                          <button
+                                            type="button"
+                                            aria-label={`Move ${lbl} earlier`}
+                                            disabled={idx === 0}
+                                            onClick={() => patchPinned(movePinnedKey(validPinned, key, -1))}
+                                            className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30 ot-btn"
+                                          >
+                                            <ArrowLeft size={11} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`Move ${lbl} later`}
+                                            disabled={idx === validPinned.length - 1}
+                                            onClick={() => patchPinned(movePinnedKey(validPinned, key, 1))}
+                                            className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-30 ot-btn"
+                                          >
+                                            <ArrowRight size={11} />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            aria-label={`Unpin ${lbl}`}
+                                            onClick={() => patchPinned(togglePinnedKey(validPinned, key))}
+                                            className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 text-[var(--ot-ink-muted)] ot-btn"
+                                          >
+                                            <X size={11} />
+                                          </button>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="flex flex-wrap gap-1.5">
+                                {allItems.map((it) => {
+                                  const itemKey: string = it.key;
+                                  const hidden = hiddenList.includes(itemKey);
+                                  const pinIndex = validPinned.indexOf(itemKey);
+                                  const pinned = pinIndex !== -1;
+                                  return (
+                                    <div
+                                      key={itemKey}
+                                      className={`inline-flex items-center rounded-[6px] border overflow-hidden ${
+                                        !hidden
+                                          ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent-text)]"
+                                          : "border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-subtle)] opacity-65"
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextHidden = toggleHiddenKey(hiddenList, itemKey);
+                                          if (!hidden && pinned) {
+                                            updateSettings(
+                                              wheelCustomTab === "formats"
+                                                ? {
+                                                    hiddenWheelFormats: nextHidden,
+                                                    pinnedWheelFormats: validPinned.filter((k) => k !== itemKey),
+                                                  }
+                                                : wheelCustomTab === "tools"
+                                                  ? {
+                                                      hiddenWheelTools: nextHidden,
+                                                      pinnedWheelTools: validPinned.filter((k) => k !== itemKey),
+                                                    }
+                                                  : {
+                                                      hiddenWheelActions: nextHidden,
+                                                      pinnedWheelActions: validPinned.filter((k) => k !== itemKey),
+                                                    },
+                                            );
+                                          } else {
+                                            patchHidden(nextHidden);
+                                          }
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium ot-btn ${
+                                          it.mono ? "ot-mono" : ""
+                                        }`}
+                                      >
+                                        {!hidden && <Check size={12} strokeWidth={2.5} />}
+                                        <span>{it.label}</span>
+                                      </button>
+                                      {!hidden && (
+                                        <button
+                                          type="button"
+                                          aria-label={pinned ? `Unpin ${it.label}` : `Pin ${it.label} to top slot`}
+                                          title={pinned ? `Pinned at slot #${pinIndex + 1}` : "Pin to top slot"}
+                                          onClick={() => patchPinned(togglePinnedKey(validPinned, itemKey))}
+                                          className={`px-1.5 py-1.5 border-l border-[var(--ot-accent)]/25 ot-btn ${
+                                            pinned
+                                              ? "bg-[var(--ot-accent)] text-[var(--ot-on-accent)]"
+                                              : "text-[var(--ot-ink-muted)] hover:text-[var(--ot-ink)]"
+                                          }`}
+                                        >
+                                          {pinned ? (
+                                            <span className="text-[10.5px] font-semibold ot-tabular leading-none">
+                                              {pinIndex + 1}
+                                            </span>
+                                          ) : (
+                                            <Pin size={11} />
+                                          )}
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </section>
                     </div>
                   </>
@@ -1481,26 +1608,50 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                           <label htmlFor="jpeg-quality" className="text-[13.5px] font-medium shrink-0">
                             JPEG / HEIC / WebP quality
                           </label>
-                          <input
-                            id="jpeg-quality"
-                            type="range"
-                            min={0.3}
-                            max={1.0}
-                            step={0.01}
-                            value={settings.jpegQuality}
-                            onChange={(e) => updateSettings({ jpegQuality: parseFloat(e.target.value) })}
-                            style={{
-                              background: `linear-gradient(to right, var(--ot-accent) ${Math.round(
-                                ((settings.jpegQuality - 0.3) / 0.7) * 100
-                              )}%, var(--ot-surface-high) ${Math.round(
-                                ((settings.jpegQuality - 0.3) / 0.7) * 100
-                              )}%)`,
-                            }}
-                            className="ot-range flex-1 min-w-[140px]"
-                          />
-                          <span className="w-12 text-right text-[13px] ot-mono font-semibold shrink-0">
-                            {Math.round(settings.jpegQuality * 100)}%
-                          </span>
+                          <div className="relative flex-1 min-w-[140px] flex items-center">
+                            <span
+                              aria-hidden="true"
+                              title="Default: 90%"
+                              className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[2px] h-3 rounded-full bg-[var(--ot-ink-muted)]/60 z-0"
+                              style={{ left: `${((0.9 - 0.3) / 0.7) * 100}%` }}
+                            />
+                            <input
+                              id="jpeg-quality"
+                              type="range"
+                              min={0.3}
+                              max={1.0}
+                              step={0.01}
+                              value={settings.jpegQuality}
+                              onChange={(e) => updateSettings({ jpegQuality: parseFloat(e.target.value) })}
+                              style={{
+                                background: `linear-gradient(to right, var(--ot-accent) ${Math.round(
+                                  ((settings.jpegQuality - 0.3) / 0.7) * 100
+                                )}%, var(--ot-surface-high) ${Math.round(
+                                  ((settings.jpegQuality - 0.3) / 0.7) * 100
+                                )}%)`,
+                              }}
+                              className="ot-range w-full relative z-10"
+                            />
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="w-12 text-right text-[13px] ot-mono font-semibold ot-tabular">
+                              {Math.round(settings.jpegQuality * 100)}%
+                            </span>
+                            {Math.round(settings.jpegQuality * 100) === 90 ? (
+                              <span className="text-[10.5px] font-medium px-1.5 py-0.5 rounded border border-[var(--ot-control-border)] bg-[var(--ot-surface-low)] text-[var(--ot-ink-muted)]">
+                                Default
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => updateSettings({ jpegQuality: 0.9 })}
+                                aria-label="Reset image quality to default 90%"
+                                className="text-[10.5px] font-medium px-1.5 py-0.5 rounded border border-[var(--ot-control-border)] text-[var(--ot-accent-text)] hover:bg-[var(--ot-accent-soft)] ot-btn"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         <SettingRow
@@ -1579,7 +1730,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             ariaLabel="PDF compression preset"
                             options={[
                               { value: "72", label: "Screen (72 dpi)" },
-                              { value: "150", label: "Balanced (150 dpi)" },
+                              { value: "150", label: "Balanced (150 dpi) · Default" },
                               { value: "300", label: "Print (300 dpi)" },
                             ]}
                             onChange={(val) =>
@@ -1686,7 +1837,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             value={settings.hwAccel ?? "auto"}
                             ariaLabel="Hardware acceleration"
                             options={[
-                              { value: "auto", label: "Auto (NVENC / QuickSync)" },
+                              { value: "auto", label: "Auto (NVENC / QuickSync) · Default" },
                               { value: "nvenc", label: "NVIDIA NVENC" },
                               { value: "qsv", label: "Intel QuickSync" },
                               { value: "amf", label: "AMD AMF" },
