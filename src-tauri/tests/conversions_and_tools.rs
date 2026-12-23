@@ -676,3 +676,125 @@ fn new_formats_conversions_work_end_to_end() {
 
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn compress_pdf_smart_caps_oversized_pages_and_respects_target_bytes() {
+    use wheel_lib::engines::image_engine;
+
+    let dir = temp_dir("compress-pdf-smart");
+
+    // 1. Build a detailed 2-page PDF so JPEG quality step-down produces measurable savings
+    let mut noisy_pages = Vec::new();
+    for p in 0..2u32 {
+        let mut img = image::RgbaImage::new(1200, 1600);
+        let mut seed: u32 = 0x1234_5678 ^ (p.wrapping_mul(0x9e37_79b9));
+        for y in 0..1600u32 {
+            for x in 0..1200u32 {
+                // Deterministic pseudo-noise + gradient so JPEG compression has real entropy
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let n = ((seed >> 24) & 0x3f) as u8;
+                let r = ((x * 255 / 1200) as u8).saturating_add(n);
+                let g = ((y * 255 / 1600) as u8).saturating_add(n / 2);
+                let b = (((x + y) % 255) as u8).saturating_add(n / 3);
+                img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+            }
+        }
+        noisy_pages.push(DynamicImage::ImageRgba8(img));
+    }
+
+    let large_pdf = dir.join("large_noisy.pdf");
+    image_engine::write_images_pdf_with_quality(&noisy_pages, None, 0.0, 95, &large_pdf, &|_| {})
+        .expect("write noisy PDF");
+    let src_size = fs::metadata(&large_pdf).unwrap().len();
+    assert!(src_size > 150_000, "expected substantial synthetic PDF, got {src_size}");
+
+    // Target 45% of source size
+    let target = (src_size as f64 * 0.45) as u64;
+    let out_pdf = dir.join("compressed_target.pdf");
+    pdf_ops::compress_pdf_smart(&large_pdf, false, 0, Some(target), 150.0, &out_pdf, &|_| {})
+        .expect("compress_pdf_smart with target_bytes");
+
+    let out_size = fs::metadata(&out_pdf).unwrap().len();
+    assert_eq!(pdf_ops::pdf_page_count(&out_pdf).unwrap(), 2, "must preserve page count");
+    assert!(
+        out_size <= target,
+        "expected output ({out_size} B) <= target ({target} B) from src ({src_size} B)"
+    );
+
+    // 2. Oversized page PDF (4500 x 6000 pt -> would exceed 40 MP at 150 DPI if uncapped)
+    let huge_pdf = dir.join("huge_page.pdf");
+    let mut doc = lopdf::Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        b"0.2 0.4 0.8 rg 100 100 4000 5000 re f".to_vec(),
+    ));
+    let mut page_dict = lopdf::Dictionary::new();
+    page_dict.set("Type", "Page");
+    page_dict.set("Parent", pages_id);
+    page_dict.set("MediaBox", vec![0.into(), 0.into(), 4500.into(), 6000.into()]);
+    page_dict.set("Contents", content_id);
+    let page_id = doc.add_object(page_dict);
+
+    let mut pages_dict = lopdf::Dictionary::new();
+    pages_dict.set("Type", "Pages");
+    pages_dict.set("Kids", vec![page_id.into()]);
+    pages_dict.set("Count", 1);
+    doc.objects.insert(pages_id, lopdf::Object::Dictionary(pages_dict));
+
+    let mut catalog_dict = lopdf::Dictionary::new();
+    catalog_dict.set("Type", "Catalog");
+    catalog_dict.set("Pages", pages_id);
+    let catalog_id = doc.add_object(catalog_dict);
+    doc.trailer.set("Root", catalog_id);
+    doc.save(&huge_pdf).expect("save huge page pdf");
+
+    let huge_out = dir.join("huge_compressed.pdf");
+    pdf_ops::compress_pdf_smart(&huge_pdf, true, 0, None, 150.0, &huge_out, &|_| {})
+        .expect("oversized PDF must cap dimensions instead of failing 40 MP limit");
+    assert_eq!(pdf_ops::pdf_page_count(&huge_out).unwrap(), 1);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn wheel_custom_pin_order_and_hw_encoder_candidates() {
+    use std::collections::HashSet;
+    use wheel_lib::drag_monitor::apply_wheel_order;
+    use wheel_lib::engines::video_engine::h264_encoder_candidates;
+    use wheel_lib::settings::HardwareAccel;
+
+    // Pinned ordering keeps pinned keys first in exact order, ignores missing pins, preserves rest
+    let items = vec!["bmp", "jpg", "png", "webp", "pdf"];
+    let pinned = vec!["pdf".to_string(), "missing".to_string(), "jpg".to_string()];
+    let ordered = apply_wheel_order(items, &pinned, |s| s);
+    assert_eq!(ordered, vec!["pdf", "jpg", "bmp", "png", "webp"]);
+
+    // Hardware encoder selection & fallback ordering
+    let all_hw: HashSet<String> = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Auto, &all_hw),
+        vec!["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Qsv, &all_hw),
+        vec!["h264_qsv", "libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Cpu, &all_hw),
+        vec!["libx264"]
+    );
+
+    let cpu_only: HashSet<String> = ["libx264"].into_iter().map(String::from).collect();
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Nvenc, &cpu_only),
+        vec!["libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Auto, &cpu_only),
+        vec!["libx264"]
+    );
+}
