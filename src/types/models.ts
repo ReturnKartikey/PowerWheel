@@ -63,6 +63,9 @@ export interface AppSettings {
   hiddenWheelFormats?: string[];
   hiddenWheelTools?: string[];
   hiddenWheelActions?: string[];
+  pinnedWheelFormats?: string[];
+  pinnedWheelTools?: string[];
+  pinnedWheelActions?: string[];
   jpegQuality: number;
   appearanceMode: AppearanceMode;
   syncWindowsAccent?: boolean;
@@ -98,6 +101,8 @@ export interface JobInfo {
   progress: number;
   status: JobStatus;
   outputs: string[];
+  inputBytes?: number | null;
+  outputBytes?: number | null;
 }
 
 export type CompanionPhase =
