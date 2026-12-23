@@ -1,7 +1,7 @@
 use crate::engines::image_engine;
 use crate::models::{FileFormat, FormatCategory};
 use crate::operations::{audio_ops, pdf_ops, video_ops};
-use crate::settings::CompressionPreset;
+use crate::settings::{CompressionPreset, HardwareAccel};
 use image::imageops::FilterType;
 use std::fs;
 use std::path::Path;
@@ -67,6 +67,7 @@ pub fn compress(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn compress_with_options(
     source: &Path,
     preset: CompressionPreset,
@@ -75,6 +76,33 @@ pub fn compress_with_options(
     pdf_dpi: f32,
     destination: &Path,
     ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    compress_with_hw_options(
+        source,
+        preset,
+        resize_long_edge,
+        target_bytes,
+        pdf_dpi,
+        destination,
+        ffmpeg_path,
+        HardwareAccel::Auto,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compress_with_hw_options(
+    source: &Path,
+    preset: CompressionPreset,
+    resize_long_edge: u32,
+    target_bytes: Option<u64>,
+    pdf_dpi: f32,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
     cancel: &AtomicBool,
     on_progress: &dyn Fn(f64),
 ) -> Result<(), String> {
@@ -90,7 +118,16 @@ pub fn compress_with_options(
             ffmpeg_path,
             on_progress,
         ),
-        FormatCategory::Video => video_ops::compress(source, preset, target_bytes, destination, ffmpeg_path, cancel, on_progress),
+        FormatCategory::Video => video_ops::compress_with_accel(
+            source,
+            preset,
+            target_bytes,
+            destination,
+            ffmpeg_path,
+            hw_accel,
+            cancel,
+            on_progress,
+        ),
         FormatCategory::Audio => audio_ops::compress(source, preset, target_bytes, destination, ffmpeg_path, cancel, on_progress),
         FormatCategory::Document if fmt == FileFormat::Pdf => {
             pdf_ops::compress_pdf_smart(
