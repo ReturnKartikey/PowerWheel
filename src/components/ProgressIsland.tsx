@@ -2,85 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, FolderOpen, XCircle } from "lucide-react";
-import type { IslandStatePayload, JobInfo } from "../types/models";
+import type { IslandStatePayload } from "../types/models";
+import { formatSizeDelta } from "../utils/formatting";
+import { jobDetail, jobTitle } from "../utils/progress";
 import { CitrusCompanion } from "./CitrusCompanion";
-
-const DONE_TITLE_MAP: [string, string][] = [
-  ["Converting to", "Converted to"],
-  ["Merging", "Merged"],
-  ["Splitting", "Split"],
-  ["Organizing", "Organized"],
-  ["Compressing", "Compressed"],
-  ["Trimming", "Trimmed"],
-  ["Cropping", "Cropped"],
-  ["Resizing", "Resized"],
-  ["Rotating", "Rotated"],
-  ["Joining", "Joined"],
-  ["Normalizing", "Normalized"],
-  ["Redacting", "Redacted"],
-  ["Creating", "Created"],
-  ["Framing", "Framed"],
-  ["Editing", "Edited"],
-  ["Bleeping", "Bleeped"],
-  ["Extracting", "Extracted"],
-];
-
-const FAIL_TITLE_MAP: [string, string][] = [
-  ["Converting to", "Couldn’t convert to"],
-  ["Merging", "Couldn’t merge"],
-  ["Splitting", "Couldn’t split"],
-  ["Organizing", "Couldn’t organize"],
-  ["Compressing", "Couldn’t compress"],
-  ["Trimming", "Couldn’t trim"],
-  ["Cropping", "Couldn’t crop"],
-  ["Resizing", "Couldn’t resize"],
-  ["Rotating", "Couldn’t rotate"],
-  ["Joining", "Couldn’t join"],
-  ["Normalizing", "Couldn’t normalize"],
-  ["Redacting", "Couldn’t redact"],
-  ["Creating", "Couldn’t create"],
-  ["Framing", "Couldn’t frame"],
-  ["Editing", "Couldn’t edit"],
-  ["Bleeping", "Couldn’t bleep"],
-  ["Extracting", "Couldn’t extract"],
-];
-
-function replaceLeading(title: string, pairs: [string, string][]): string {
-  for (const [from, to] of pairs) {
-    if (title.startsWith(from)) {
-      return to + title.slice(from.length);
-    }
-  }
-  return title;
-}
-
-function jobTitle(job: JobInfo): string {
-  switch (job.status.kind) {
-    case "failed":
-      return replaceLeading(job.title, FAIL_TITLE_MAP);
-    case "done":
-      return replaceLeading(job.title, DONE_TITLE_MAP);
-    case "cancelled":
-      return "Cancelled";
-    default:
-      return job.title;
-  }
-}
-
-function jobDetail(job: JobInfo): string {
-  switch (job.status.kind) {
-    case "failed":
-      return job.status.message;
-    case "done":
-      return job.detail;
-    case "cancelled":
-      return `Cancelled · ${job.detail}`;
-    case "waiting":
-      return `Waiting · ${job.detail}`;
-    case "running":
-      return job.detail;
-  }
-}
 
 export function ProgressIslandWindow() {
   const [state, setState] = useState<IslandStatePayload | null>(null);
@@ -130,54 +55,70 @@ export function ProgressIslandWindow() {
             transform: "translateY(0) scale(1)",
           }}
         >
-          {jobs.map((job, idx) => (
-            <div key={job.id} className={idx > 0 ? "pt-2.5 border-t border-[#272623]" : ""}>
-              <div className="flex items-center gap-2.5">
-                <span className="text-[15px] font-semibold truncate flex-1">{jobTitle(job)}</span>
-                {job.status.kind === "done" && (
-                  <CheckCircle2 size={22} strokeWidth={2.25} className="text-[#22c55e] shrink-0" />
+          {jobs.map((job, idx) => {
+            const delta = job.status.kind === "done" ? formatSizeDelta(job.inputBytes, job.outputBytes) : null;
+            return (
+              <div key={job.id} className={idx > 0 ? "pt-2.5 border-t border-[#272623]" : ""}>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-[15px] font-semibold truncate flex-1">{jobTitle(job)}</span>
+                  {job.status.kind === "done" && (
+                    <CheckCircle2 size={22} strokeWidth={2.25} className="text-[#22c55e] shrink-0" />
+                  )}
+                  {job.status.kind === "failed" && (
+                    <AlertTriangle size={20} className="text-[#ef4444] shrink-0" />
+                  )}
+                  {job.status.kind === "cancelled" && (
+                    <XCircle size={20} className="text-[#9b978e] shrink-0" />
+                  )}
+                </div>
+                <div
+                  className={`text-[12.5px] truncate mt-0.5 ot-mono ${
+                    job.status.kind === "failed" ? "text-[#ef4444]" : "text-[#9b978e]"
+                  }`}
+                >
+                  {jobDetail(job)}
+                </div>
+                {delta && (
+                  <div className="mt-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium ot-tabular ${
+                        delta.saved
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-zinc-500/15 text-zinc-300"
+                      }`}
+                    >
+                      {delta.label}
+                    </span>
+                  </div>
                 )}
-                {job.status.kind === "failed" && (
-                  <AlertTriangle size={20} className="text-[#ef4444] shrink-0" />
-                )}
-                {job.status.kind === "cancelled" && (
-                  <XCircle size={20} className="text-[#9b978e] shrink-0" />
+                {job.status.kind === "done" && job.outputs.length > 0 ? (
+                  <div className="flex items-center gap-4 mt-2.5 text-[13px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => openFirst(job.outputs)}
+                      className="flex items-center gap-1.5 text-[var(--ot-accent-text)] hover:text-[#f2f0ec] ot-btn"
+                    >
+                      <ExternalLink size={14} /> Open
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => revealAll(job.outputs)}
+                      className="flex items-center gap-1.5 text-[#f2f0ec]/85 hover:text-[#f2f0ec] ot-btn"
+                    >
+                      <FolderOpen size={14} /> Show
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#242421] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--ot-accent)] transition-all duration-150"
+                      style={{ width: `${Math.round(Math.min(1, Math.max(0, job.progress)) * 100)}%` }}
+                    />
+                  </div>
                 )}
               </div>
-              <div
-                className={`text-[12.5px] truncate mt-0.5 ot-mono ${
-                  job.status.kind === "failed" ? "text-[#ef4444]" : "text-[#9b978e]"
-                }`}
-              >
-                {jobDetail(job)}
-              </div>
-              {job.status.kind === "done" && job.outputs.length > 0 ? (
-                <div className="flex items-center gap-4 mt-2.5 text-[13px] font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => openFirst(job.outputs)}
-                    className="flex items-center gap-1.5 text-[var(--ot-accent-text)] hover:text-[#f2f0ec] ot-btn"
-                  >
-                    <ExternalLink size={14} /> Open
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => revealAll(job.outputs)}
-                    className="flex items-center gap-1.5 text-[#f2f0ec]/85 hover:text-[#f2f0ec] ot-btn"
-                  >
-                    <FolderOpen size={14} /> Show
-                  </button>
-                </div>
-              ) : (
-                <div className="mt-2.5 h-1.5 w-full rounded-full bg-[#242421] overflow-hidden">
-                  <div
-                    className="h-full bg-[var(--ot-accent)] transition-all duration-150"
-                    style={{ width: `${Math.round(Math.min(1, Math.max(0, job.progress)) * 100)}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
@@ -223,6 +164,7 @@ export function ProgressIslandWindow() {
               {jobs.map((job) => {
                 const failed = job.status.kind === "failed";
                 const done = job.status.kind === "done";
+                const delta = done ? formatSizeDelta(job.inputBytes, job.outputBytes) : null;
                 const pct = Math.round(Math.min(1, Math.max(0, job.progress)) * 100);
                 return (
                   <div key={job.id} className="flex flex-col gap-1">
@@ -247,6 +189,20 @@ export function ProgressIslandWindow() {
                     >
                       {jobDetail(job)}
                     </div>
+
+                    {delta && (
+                      <div>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium ot-tabular ${
+                            delta.saved
+                              ? "bg-emerald-500/15 text-emerald-400"
+                              : "bg-zinc-500/15 text-zinc-300"
+                          }`}
+                        >
+                          {delta.label}
+                        </span>
+                      </div>
+                    )}
 
                     {done && job.outputs.length > 0 ? (
                       <div className="flex items-center gap-4 text-[13px] font-semibold mt-0.5">
