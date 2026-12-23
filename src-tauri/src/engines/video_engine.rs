@@ -1,44 +1,63 @@
 use crate::engines::{audio_engine, ffmpeg, ConversionRequest};
 use crate::models::FileFormat;
 use crate::settings::HardwareAccel;
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-fn pick_h264_encoder(hw_accel: HardwareAccel, ffmpeg_path: &str) -> &'static str {
-    if hw_accel == HardwareAccel::Cpu {
-        return "libx264";
-    }
-    let Some(exe) = ffmpeg::resolve_ffmpeg(ffmpeg_path) else {
-        return "libx264";
-    };
-    let encoders = ffmpeg::available_encoders(&exe);
+/// Returns ordered H.264 encoder candidates for the requested `HardwareAccel` mode,
+/// always ending with `"libx264"` as the software fallback.
+pub fn h264_encoder_candidates(hw_accel: HardwareAccel, encoders: &HashSet<String>) -> Vec<&'static str> {
+    let mut out = Vec::with_capacity(4);
     match hw_accel {
+        HardwareAccel::Cpu => {}
         HardwareAccel::Nvenc => {
-            if encoders.contains("h264_nvenc") { "h264_nvenc" } else { "libx264" }
-        }
-        HardwareAccel::Qsv => {
-            if encoders.contains("h264_qsv") { "h264_qsv" } else { "libx264" }
-        }
-        HardwareAccel::Amf => {
-            if encoders.contains("h264_amf") { "h264_amf" } else { "libx264" }
-        }
-        HardwareAccel::Auto => {
             if encoders.contains("h264_nvenc") {
-                "h264_nvenc"
-            } else if encoders.contains("h264_qsv") {
-                "h264_qsv"
-            } else if encoders.contains("h264_amf") {
-                "h264_amf"
-            } else {
-                "libx264"
+                out.push("h264_nvenc");
             }
         }
-        HardwareAccel::Cpu => "libx264",
+        HardwareAccel::Qsv => {
+            if encoders.contains("h264_qsv") {
+                out.push("h264_qsv");
+            }
+        }
+        HardwareAccel::Amf => {
+            if encoders.contains("h264_amf") {
+                out.push("h264_amf");
+            }
+        }
+        HardwareAccel::Auto => {
+            for candidate in ["h264_nvenc", "h264_qsv", "h264_amf"] {
+                if encoders.contains(candidate) {
+                    out.push(candidate);
+                }
+            }
+        }
     }
+    out.push("libx264");
+    out
+}
+
+fn encoder_candidates_for(hw_accel: HardwareAccel, ffmpeg_path: &str) -> Vec<&'static str> {
+    if hw_accel == HardwareAccel::Cpu {
+        return vec!["libx264"];
+    }
+    let Some(exe) = ffmpeg::resolve_ffmpeg(ffmpeg_path) else {
+        return vec!["libx264"];
+    };
+    let encoders = ffmpeg::available_encoders(&exe);
+    h264_encoder_candidates(hw_accel, &encoders)
+}
+
+fn uses_h264(target: FileFormat) -> bool {
+    matches!(
+        target,
+        FileFormat::Mp4 | FileFormat::M4v | FileFormat::Ts | FileFormat::Mov | FileFormat::Mkv
+    )
 }
 
 pub fn codec_arguments(target: FileFormat, video_bitrate: Option<u32>, audio_bitrate: Option<u32>) -> Vec<String> {
-    codec_arguments_with_accel(target, video_bitrate, audio_bitrate, HardwareAccel::Cpu, "")
+    codec_arguments_for_encoder(target, "libx264", video_bitrate, audio_bitrate)
 }
 
 pub fn codec_arguments_with_accel(
@@ -48,8 +67,21 @@ pub fn codec_arguments_with_accel(
     hw_accel: HardwareAccel,
     ffmpeg_path: &str,
 ) -> Vec<String> {
-    let v_codec = pick_h264_encoder(hw_accel, ffmpeg_path);
-    let preset_args: &[&str] = if v_codec == "libx264" { &["-preset", "medium"] } else { &[] };
+    let candidates = encoder_candidates_for(hw_accel, ffmpeg_path);
+    codec_arguments_for_encoder(target, candidates[0], video_bitrate, audio_bitrate)
+}
+
+pub fn codec_arguments_for_encoder(
+    target: FileFormat,
+    v_codec: &str,
+    video_bitrate: Option<u32>,
+    audio_bitrate: Option<u32>,
+) -> Vec<String> {
+    let preset_args: &[&str] = match v_codec {
+        "libx264" => &["-preset", "medium"],
+        "h264_nvenc" => &["-preset", "p4"],
+        _ => &[],
+    };
     let mut args: Vec<String> = match target {
         FileFormat::Mp4 | FileFormat::M4v => {
             let mut v = vec!["-c:v", v_codec];
@@ -101,7 +133,7 @@ pub fn codec_arguments_with_accel(
                 (vbr * 2).to_string(),
             ]);
         }
-    } else if matches!(target, FileFormat::Mp4 | FileFormat::M4v | FileFormat::Mov | FileFormat::Mkv | FileFormat::Ts) {
+    } else if uses_h264(target) {
         if v_codec == "libx264" {
             args.extend(["-crf".into(), "20".into()]);
         } else {
@@ -115,6 +147,61 @@ pub fn codec_arguments_with_accel(
         }
     }
     args
+}
+
+/// Runs FFmpeg with the given base args and target codec, automatically falling back
+/// across available hardware encoders down to `libx264` if a GPU encoder fails at runtime.
+#[allow(clippy::too_many_arguments)]
+pub fn run_with_hw_fallback(
+    ffmpeg_path: &str,
+    base_args: &[String],
+    target: FileFormat,
+    video_bitrate: Option<u32>,
+    audio_bitrate: Option<u32>,
+    destination: &Path,
+    hw_accel: HardwareAccel,
+    purpose: &str,
+    duration: Option<f64>,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    let candidates = if uses_h264(target) {
+        encoder_candidates_for(hw_accel, ffmpeg_path)
+    } else {
+        vec!["libx264"]
+    };
+    let dest_str = destination.to_string_lossy().to_string();
+    let mut last_err = String::new();
+
+    for (idx, encoder) in candidates.iter().enumerate() {
+        let mut args = base_args.to_vec();
+        args.extend(codec_arguments_for_encoder(target, encoder, video_bitrate, audio_bitrate));
+        args.push(dest_str.clone());
+
+        match ffmpeg::run_streaming(ffmpeg_path, &args, purpose, duration, cancel, on_progress) {
+            Ok(()) => {
+                if idx > 0 {
+                    crate::updater::log_info("video", &format!("{purpose} succeeded using fallback encoder {encoder}"));
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                if cancel.load(Ordering::Relaxed) || idx + 1 >= candidates.len() {
+                    return Err(err);
+                }
+                crate::updater::log_warn(
+                    "video",
+                    &format!(
+                        "{purpose}: encoder {encoder} failed ({err}), falling back to {}",
+                        candidates[idx + 1]
+                    ),
+                );
+                let _ = std::fs::remove_file(destination);
+                last_err = err;
+            }
+        }
+    }
+    Err(last_err)
 }
 
 pub fn ffmpeg_convert(
@@ -177,7 +264,7 @@ pub fn ffmpeg_convert_with_accel(
         return ffmpeg::run_streaming(ffmpeg_path, &args, "Creating GIF", duration, cancel, on_progress);
     }
 
-    let mut args = vec![
+    let mut base_args = vec![
         "-i".into(),
         source.to_string_lossy().to_string(),
         "-map_metadata".into(),
@@ -188,15 +275,18 @@ pub fn ffmpeg_convert_with_accel(
         filters.push("scale=trunc(iw/2)*2:trunc(ih/2)*2".into());
     }
     if !filters.is_empty() {
-        args.push("-vf".into());
-        args.push(filters.join(","));
+        base_args.push("-vf".into());
+        base_args.push(filters.join(","));
     }
-    args.extend(codec_arguments_with_accel(target, video_bitrate, audio_bitrate, hw_accel, ffmpeg_path));
-    args.push(destination.to_string_lossy().to_string());
 
-    ffmpeg::run_streaming(
+    run_with_hw_fallback(
         ffmpeg_path,
-        &args,
+        &base_args,
+        target,
+        video_bitrate,
+        audio_bitrate,
+        destination,
+        hw_accel,
         &format!("Converting to {}", target.display_name()),
         duration,
         cancel,
