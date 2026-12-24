@@ -99,30 +99,30 @@ export function ToolShell({
 
       {/* Right Parameter Sidebar */}
       <form
+        aria-label={title}
         className="w-full md:w-[376px] max-h-[48vh] md:max-h-none shrink-0 flex flex-col border-t md:border-t-0 md:border-l border-[var(--ot-card-border)] bg-[var(--ot-bg)]"
         onSubmit={(e) => {
           e.preventDefault();
           if (!busy && canApply) onApply();
         }}
       >
-        <div className="px-4 py-3.5 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)]">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h1 className="text-[15px] font-semibold tracking-tight leading-snug truncate">
-                {title}
-              </h1>
-              {subtitle && (
-                <p
-                  className="text-[12px] ot-mono text-[var(--ot-ink-muted)] truncate mt-0.5"
-                  title={subtitle}
-                >
-                  {subtitle}
-                </p>
-              )}
+        {(subtitle || sidebarHeader) && (
+          <div className="px-4 py-3 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                {subtitle && (
+                  <p
+                    className="text-[12.5px] ot-mono text-[var(--ot-ink-muted)] truncate"
+                    title={subtitle}
+                  >
+                    {subtitle}
+                  </p>
+                )}
+              </div>
+              {sidebarHeader}
             </div>
-            {sidebarHeader}
           </div>
-        </div>
+        )}
 
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-3.5 space-y-4">
           {sidebar}
@@ -186,28 +186,28 @@ export function FormShell({
   useToolShortcuts(onCancel, onApply, !busy && canApply);
   return (
     <form
+      aria-label={title}
       className="h-full w-full flex-1 min-h-0 flex flex-col bg-[var(--ot-bg)] text-[var(--ot-ink)] ot-panel-enter"
       onSubmit={(e) => {
         e.preventDefault();
         if (!busy && canApply) onApply();
       }}
     >
-      <div className="shrink-0 px-6 py-4 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)] flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-[18.5px] font-semibold tracking-tight leading-snug truncate">
-            {title}
-          </h1>
-          {subtitle && (
-            <p
-              className="text-[12.5px] ot-mono text-[var(--ot-ink-muted)] truncate mt-0.5"
-              title={subtitle}
-            >
-              {subtitle}
-            </p>
-          )}
+      {(subtitle || headerRight) && (
+        <div className="shrink-0 px-6 py-3 border-b border-[var(--ot-card-border)] bg-[var(--ot-bg)] flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            {subtitle && (
+              <p
+                className="text-[12.5px] ot-mono text-[var(--ot-ink-muted)] truncate"
+                title={subtitle}
+              >
+                {subtitle}
+              </p>
+            )}
+          </div>
+          {headerRight}
         </div>
-        {headerRight}
-      </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-5 space-y-4">
         {children}
