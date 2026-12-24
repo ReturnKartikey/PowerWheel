@@ -7,6 +7,7 @@ export type ProgressStyle = "card" | "pill";
 export type NotchSurface = "black" | "glass";
 export type UpdateChannel = "stable" | "beta";
 export type WheelStyle = "precisionDial" | "roundedPetals";
+export type DragTriggerMode = "hold" | "press";
 export type HardwareAccel = "auto" | "cpu" | "nvenc" | "qsv" | "amf";
 
 export interface DragKeyBinding {
@@ -20,13 +21,11 @@ export interface DragKeyBinding {
 export interface DragHotkeys {
   convert: DragKeyBinding;
   tools: DragKeyBinding;
-  actions: DragKeyBinding;
 }
 
 export const DEFAULT_DRAG_HOTKEYS: DragHotkeys = {
   convert: { ctrl: false, shift: true, alt: false, key: null, vk: null },
   tools: { ctrl: false, shift: true, alt: true, key: null, vk: null },
-  actions: { ctrl: true, shift: false, alt: true, key: null, vk: null },
 };
 
 export function formatDragBinding(binding?: DragKeyBinding | null): string {
@@ -59,13 +58,12 @@ export interface AppSettings {
   enableDragWheels: boolean;
   explorerContextMenu?: boolean;
   wheelHoverSound?: boolean;
+  dragTriggerMode?: DragTriggerMode;
   dragHotkeys: DragHotkeys;
   hiddenWheelFormats?: string[];
   hiddenWheelTools?: string[];
-  hiddenWheelActions?: string[];
   pinnedWheelFormats?: string[];
   pinnedWheelTools?: string[];
-  pinnedWheelActions?: string[];
   jpegQuality: number;
   appearanceMode: AppearanceMode;
   syncWindowsAccent?: boolean;
@@ -145,7 +143,6 @@ export interface WheelPresentationPayload {
   visible: boolean;
   interactive: boolean;
   advanced: boolean;
-  actionsMode: boolean;
   files: string[];
   items: RadialItem[];
   highlighted: number | null;
