@@ -95,7 +95,8 @@ fn conversion_matrix_and_tool_catalog_invariants() {
     assert!(single_pdf_tools.contains(&ToolID::OrganizePDF));
     assert!(single_pdf_tools.contains(&ToolID::SplitPDF));
 
-    assert!(ToolID::available_for(&[FileFormat::Png, FileFormat::Pdf]).is_empty());
+    assert_eq!(ToolID::available_for(&[FileFormat::Png, FileFormat::Pdf]), vec![ToolID::MergePDF]);
+    assert!(ToolID::available_for(&[FileFormat::Png, FileFormat::Mp3]).is_empty());
 }
 
 #[test]
@@ -851,6 +852,18 @@ fn archive_extract_zip_bundle_gif_tools_and_subtitle_shift() {
 
     let sub_tools = ToolID::available_for(&[FileFormat::Srt]);
     assert!(sub_tools.contains(&ToolID::ShiftSubtitles));
+
+    // 4. Mixed Images + PDFs -> MergePDF
+    let mixed_tools = ToolID::available_for(&[FileFormat::Png, FileFormat::Pdf]);
+    assert!(mixed_tools.contains(&ToolID::MergePDF));
+    let img_src = dir.join("pic.png");
+    sample_rgba(320, 240).save(&img_src).unwrap();
+    let pdf_src = dir.join("one.pdf");
+    wheel_lib::engines::image_engine::write_images_pdf(&[sample_rgba(320, 240)], None, 0.0, &pdf_src, &|_| {}).unwrap();
+    let merged_mixed = dir.join("mixed_merged.pdf");
+    pdf_ops::merge_pdfs_and_images(&[img_src, pdf_src], "", &merged_mixed)
+        .expect("merge_pdfs_and_images");
+    assert_eq!(pdf_ops::pdf_page_count(&merged_mixed).unwrap(), 2);
 
     let _ = fs::remove_dir_all(dir);
 }
