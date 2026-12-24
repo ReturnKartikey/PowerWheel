@@ -744,10 +744,14 @@ fn cmd_inspect_files(paths: Vec<String>) -> BatchInspection {
         vec![]
     };
 
+    let all_archives = !formats.is_empty()
+        && formats.len() == entries.len()
+        && formats.iter().all(|f| f.category() == models::FormatCategory::Archive);
     let action_items = if !entries.is_empty() {
         FileActionId::ALL
             .iter()
             .copied()
+            .filter(|a| *a != FileActionId::Extract || all_archives)
             .map(RadialItem::from_file_action)
             .collect()
     } else {
@@ -799,6 +803,59 @@ async fn cmd_run_file_action(
                     }),
                 );
                 Ok("Duplicating files…".into())
+            }
+            FileActionId::Extract => {
+                let cfg = state.settings.read().unwrap().clone();
+                for src in valid {
+                    let base = stripped_base_name(&file_name(&src));
+                    let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
+                    let dest_dir = unique_directory(&out_dir, &base);
+                    let detail = file_name(&src);
+                    state.runner.enqueue(
+                        "Extracting",
+                        &detail,
+                        "folder-open",
+                        Box::new(move |_, prog| {
+                            let out = engines::archive_engine::extract_archive(&src, &dest_dir)?;
+                            prog(1.0);
+                            Ok(vec![out])
+                        }),
+                    );
+                }
+                Ok("Extracting archive(s)…".into())
+            }
+            FileActionId::Zip => {
+                let cfg = state.settings.read().unwrap().clone();
+                let first = valid[0].clone();
+                let out_dir = cfg.output_location.resolve_dir(&first, &cfg.custom_output_dir);
+                let base = if valid.len() == 1 {
+                    stripped_base_name(&file_name(&first))
+                } else {
+                    "archive".into()
+                };
+                let dest = unique_url(
+                    &out_dir,
+                    &base,
+                    if valid.len() == 1 { "" } else { "bundle" },
+                    "zip",
+                    &HashSet::new(),
+                );
+                let detail = if valid.len() == 1 {
+                    file_name(&first)
+                } else {
+                    format!("{} items", valid.len())
+                };
+                state.runner.enqueue(
+                    "Zipping",
+                    &detail,
+                    "archive",
+                    Box::new(move |_, prog| {
+                        let out = engines::archive_engine::create_zip_from_paths(&valid, &dest)?;
+                        prog(1.0);
+                        Ok(vec![out])
+                    }),
+                );
+                Ok("Creating ZIP archive…".into())
             }
             _ => file_actions::run_file_action(action, &valid),
         }
@@ -1061,6 +1118,47 @@ fn image_tool_output_format(source: &Path) -> FileFormat {
     match FileFormat::detect(source).unwrap_or(FileFormat::Png) {
         FileFormat::Svg | FileFormat::Bmp | FileFormat::Heic => FileFormat::Png,
         other => other,
+    }
+}
+
+#[tauri::command]
+async fn cmd_run_shift_subtitles(
+    app: AppHandle,
+    files: Vec<String>,
+    offset_ms: i64,
+    strip_formatting: bool,
+) {
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    let suffix = if offset_ms == 0 && strip_formatting {
+        "cleaned".to_string()
+    } else if offset_ms >= 0 {
+        format!("+{offset_ms}ms")
+    } else {
+        format!("{offset_ms}ms")
+    };
+    for raw in files {
+        let src = PathBuf::from(&raw);
+        let Some(fmt) = FileFormat::detect(&src) else { continue };
+        let dest = make_tool_dest(&cfg, &src, &suffix, fmt.file_extension());
+        let detail = file_name(&src);
+        state.runner.enqueue(
+            "Shifting subtitles",
+            &detail,
+            "clock",
+            Box::new(move |_, prog| {
+                let staged = crate::paths::StagedOutput::new(&dest)?;
+                engines::subtitle_engine::shift_file(
+                    &src,
+                    fmt,
+                    offset_ms,
+                    strip_formatting,
+                    &staged.stage_path,
+                )?;
+                prog(1.0);
+                Ok(vec![staged.publish()?])
+            }),
+        );
     }
 }
 
@@ -2318,6 +2416,7 @@ pub fn run() {
             cmd_get_metadata,
             cmd_start_pdf_editor,
             cmd_run_compress,
+            cmd_run_shift_subtitles,
             cmd_run_edit_metadata,
             cmd_run_edit_image,
             cmd_run_frame_image,
