@@ -23,7 +23,7 @@
   <Applications>
     <Application Id="Wheel" Executable="wheel.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Wheel"
+        DisplayName="PowerWheel"
         Description="100% local Windows 11 file converter, Explorer drag wheel, and media/PDF toolkit."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
