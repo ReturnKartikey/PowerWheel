@@ -236,7 +236,7 @@ fn ensure_overlay_windows(app: &AppHandle) {
     }
 }
 
-fn pick_files_and_present(app: AppHandle, advanced: bool, actions_mode: bool) {
+fn pick_files_and_present(app: AppHandle, advanced: bool) {
     app.dialog().file().pick_files(move |selection| {
         let Some(paths) = selection else { return };
         let valid: Vec<String> = paths
@@ -249,7 +249,7 @@ fn pick_files_and_present(app: AppHandle, advanced: bool, actions_mode: bool) {
             return;
         }
         let st = app.state::<AppState>();
-        st.wheel.present_picker(valid, advanced, actions_mode);
+        st.wheel.present_picker(valid, advanced);
     });
 }
 
@@ -594,12 +594,11 @@ async fn cmd_open_wheel_picker(
     app: AppHandle,
     files: Vec<String>,
     advanced: bool,
-    actions_mode: bool,
 ) {
     let _ = tokio::task::spawn_blocking(move || {
         app.state::<AppState>()
             .wheel
-            .present_picker(files, advanced, actions_mode);
+            .present_picker(files, advanced);
     })
     .await;
 }
@@ -857,6 +856,48 @@ async fn cmd_run_file_action(
                     }),
                 );
                 Ok("Creating ZIP archive…".into())
+            }
+            FileActionId::SevenZ | FileActionId::TarGz => {
+                let cfg = state.settings.read().unwrap().clone();
+                let (ext, label) = if action == FileActionId::SevenZ {
+                    ("7z", "7Z")
+                } else {
+                    ("tar.gz", "TAR.GZ")
+                };
+                let first = valid[0].clone();
+                let out_dir = cfg.output_location.resolve_dir(&first, &cfg.custom_output_dir);
+                let base = if valid.len() == 1 {
+                    stripped_base_name(&file_name(&first))
+                } else {
+                    "archive".into()
+                };
+                let dest = unique_url(
+                    &out_dir,
+                    &base,
+                    if valid.len() == 1 { "" } else { "bundle" },
+                    ext,
+                    &HashSet::new(),
+                );
+                let detail = if valid.len() == 1 {
+                    file_name(&first)
+                } else {
+                    format!("{} items", valid.len())
+                };
+                state.runner.enqueue(
+                    &format!("Creating {label}"),
+                    &detail,
+                    "archive",
+                    Box::new(move |_, prog| {
+                        let out = if action == FileActionId::SevenZ {
+                            engines::archive_engine::create_sevenz_from_paths(&valid, &dest)?
+                        } else {
+                            engines::archive_engine::create_targz_from_paths(&valid, &dest)?
+                        };
+                        prog(1.0);
+                        Ok(vec![out])
+                    }),
+                );
+                Ok(format!("Creating {label} archive…"))
             }
             _ => file_actions::run_file_action(action, &valid),
         }
@@ -1161,6 +1202,175 @@ async fn cmd_run_shift_subtitles(
             }),
         );
     }
+}
+
+#[tauri::command]
+async fn cmd_run_merge_subtitles(app: AppHandle, files: Vec<String>) {
+    if files.len() < 2 {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    let first = PathBuf::from(&files[0]);
+    let second = PathBuf::from(&files[1]);
+    let fmt = FileFormat::detect(&first).unwrap_or(FileFormat::Srt);
+    let dest = make_tool_dest(&cfg, &first, "bilingual", fmt.file_extension());
+    let detail = format!("{} + {}", file_name(&first), file_name(&second));
+    state.runner.enqueue(
+        "Merging",
+        &detail,
+        "clock",
+        Box::new(move |_, prog| {
+            let staged = crate::paths::StagedOutput::new(&dest)?;
+            engines::subtitle_engine::merge_bilingual(&first, &second, fmt, &staged.stage_path)?;
+            prog(1.0);
+            Ok(vec![staged.publish()?])
+        }),
+    );
+}
+
+#[tauri::command]
+async fn cmd_run_utf8_subtitles(app: AppHandle, files: Vec<String>) {
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    for raw in files {
+        let src = PathBuf::from(&raw);
+        let Some(fmt) = FileFormat::detect(&src) else { continue };
+        let dest = make_tool_dest(&cfg, &src, "utf8", fmt.file_extension());
+        let detail = file_name(&src);
+        state.runner.enqueue(
+            "Converting to UTF-8",
+            &detail,
+            "clock",
+            Box::new(move |_, prog| {
+                let staged = crate::paths::StagedOutput::new(&dest)?;
+                engines::subtitle_engine::reencode_utf8(&src, &staged.stage_path)?;
+                prog(1.0);
+                Ok(vec![staged.publish()?])
+            }),
+        );
+    }
+}
+
+#[tauri::command]
+async fn cmd_run_mute_video(app: AppHandle, files: Vec<String>) {
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    for raw in files {
+        let src = PathBuf::from(&raw);
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty())
+            .unwrap_or("mp4");
+        let dest = make_tool_dest(&cfg, &src, "muted", ext);
+        let detail = file_name(&src);
+        let ff = cfg.ffmpeg_path.clone();
+        state.runner.enqueue(
+            "Muting",
+            &detail,
+            "volume-x",
+            Box::new(move |cancel, prog| {
+                let staged = crate::paths::StagedOutput::new(&dest)?;
+                video_ops::mute_video(&src, &staged.stage_path, &ff, cancel, prog)?;
+                prog(1.0);
+                Ok(vec![staged.publish()?])
+            }),
+        );
+    }
+}
+
+#[tauri::command]
+async fn cmd_run_rotate_video(app: AppHandle, files: Vec<String>, degrees: i32) {
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    for raw in files {
+        let src = PathBuf::from(&raw);
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty())
+            .unwrap_or("mp4");
+        let dest = make_tool_dest(&cfg, &src, &format!("rot{degrees}"), ext);
+        let detail = file_name(&src);
+        let ff = cfg.ffmpeg_path.clone();
+        let hw = cfg.hw_accel;
+        state.runner.enqueue(
+            "Rotating",
+            &detail,
+            "rotate-cw",
+            Box::new(move |cancel, prog| {
+                let staged = crate::paths::StagedOutput::new(&dest)?;
+                video_ops::rotate_video(&src, degrees, &staged.stage_path, &ff, hw, cancel, prog)?;
+                prog(1.0);
+                Ok(vec![staged.publish()?])
+            }),
+        );
+    }
+}
+
+#[tauri::command]
+async fn cmd_run_join_audio(app: AppHandle, files: Vec<String>) {
+    if files.len() < 2 {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    let first = PathBuf::from(&files[0]);
+    let fmt = FileFormat::detect(&first).unwrap_or(FileFormat::M4a);
+    let dest = make_tool_dest(&cfg, &first, "joined", fmt.file_extension());
+    let detail = format!("{} tracks", files.len());
+    let paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+    let ff = cfg.ffmpeg_path.clone();
+    state.runner.enqueue(
+        "Joining",
+        &detail,
+        "link",
+        Box::new(move |cancel, prog| {
+            let staged = crate::paths::StagedOutput::new(&dest)?;
+            audio_ops::join_audio(&paths, &staged.stage_path, &ff, cancel, prog)?;
+            prog(1.0);
+            Ok(vec![staged.publish()?])
+        }),
+    );
+}
+
+#[tauri::command]
+async fn cmd_run_fade_audio(
+    app: AppHandle,
+    file: String,
+    fade_in_sec: f64,
+    fade_out_sec: f64,
+    duration: f64,
+) {
+    let state = app.state::<AppState>();
+    let cfg = state.settings.read().unwrap().clone();
+    let src = PathBuf::from(&file);
+    let fmt = FileFormat::detect(&src).unwrap_or(FileFormat::M4a);
+    let dest = make_tool_dest(&cfg, &src, "faded", fmt.file_extension());
+    let detail = file_name(&src);
+    let ff = cfg.ffmpeg_path.clone();
+    state.runner.enqueue(
+        "Fading",
+        &detail,
+        "waveform",
+        Box::new(move |cancel, prog| {
+            let staged = crate::paths::StagedOutput::new(&dest)?;
+            audio_ops::fade_audio(
+                &src,
+                fade_in_sec,
+                fade_out_sec,
+                duration,
+                &staged.stage_path,
+                fmt,
+                &ff,
+                cancel,
+                prog,
+            )?;
+            prog(1.0);
+            Ok(vec![staged.publish()?])
+        }),
+    );
 }
 
 #[tauri::command]
@@ -2052,7 +2262,6 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let is_bg = argv.iter().any(|arg| arg == "--background" || arg == "--headless");
             let wheel_tools = argv.iter().any(|arg| arg == "--wheel-tools");
-            let wheel_actions = argv.iter().any(|arg| arg == "--wheel-actions");
             let wheel_convert = argv.iter().any(|arg| arg == "--wheel-convert");
             let batch_flag = argv.iter().any(|arg| arg == "--batch");
             let settings_flag = argv.iter().any(|arg| arg == "--settings");
@@ -2075,12 +2284,12 @@ pub fn run() {
                 });
             } else if !files.is_empty() {
                 let app_c = app.clone();
-                if batch_flag || (!wheel_tools && !wheel_actions && !wheel_convert && raw_paths.iter().any(|p| p.is_dir())) {
+                if batch_flag || (!wheel_tools && !wheel_convert && raw_paths.iter().any(|p| p.is_dir())) {
                     tauri::async_runtime::spawn_blocking(move || open_batch_window(&app_c, files));
                 } else {
                     tauri::async_runtime::spawn_blocking(move || {
                         if let Some(st) = app_c.try_state::<AppState>() {
-                            st.wheel.present_picker(files, wheel_tools, wheel_actions);
+                            st.wheel.present_picker(files, wheel_tools);
                         }
                     });
                 }
@@ -2143,20 +2352,19 @@ pub fn run() {
             // Build System Tray matching macOS menu bar items + Batch Window
             let m_convert = MenuItem::with_id(&handle, "convert", "Convert Files…", true, None::<&str>)?;
             let m_tools = MenuItem::with_id(&handle, "tools", "Open Tool for Files…", true, None::<&str>)?;
-            let m_actions = MenuItem::with_id(&handle, "actions", "File Actions…", true, None::<&str>)?;
             let m_batch = MenuItem::with_id(&handle, "batch", "Open Batch Drop Window…", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(&handle)?;
             let m_settings = MenuItem::with_id(&handle, "settings", "Settings…", true, None::<&str>)?;
-            let m_about = MenuItem::with_id(&handle, "about", "About Wheel", true, None::<&str>)?;
+            let m_about = MenuItem::with_id(&handle, "about", "About PowerWheel", true, None::<&str>)?;
             let m_updates = MenuItem::with_id(&handle, "updates", "Check for Updates on Website…", true, None::<&str>)?;
             let m_logs = MenuItem::with_id(&handle, "logs", "Show Logs", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(&handle)?;
-            let m_quit = MenuItem::with_id(&handle, "quit", "Quit Wheel", true, None::<&str>)?;
+            let m_quit = MenuItem::with_id(&handle, "quit", "Quit PowerWheel", true, None::<&str>)?;
 
             let menu = Menu::with_items(
                 &handle,
                 &[
-                    &m_convert, &m_tools, &m_actions, &m_batch, &sep1,
+                    &m_convert, &m_tools, &m_batch, &sep1,
                     &m_settings, &m_about, &m_updates, &m_logs, &sep2, &m_quit,
                 ],
             )?;
@@ -2170,9 +2378,8 @@ pub fn run() {
                 .tooltip("PowerWheel: hold Shift while dragging a file")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "convert" => pick_files_and_present(app.clone(), false, false),
-                    "tools" => pick_files_and_present(app.clone(), true, false),
-                    "actions" => pick_files_and_present(app.clone(), false, true),
+                    "convert" => pick_files_and_present(app.clone(), false),
+                    "tools" => pick_files_and_present(app.clone(), true),
                     "batch" => {
                         let app_c = app.clone();
                         tauri::async_runtime::spawn_blocking(move || open_batch_window(&app_c, vec![]));
@@ -2237,7 +2444,6 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             let cli_background = args.iter().any(|a| a == "--background" || a == "--headless");
             let wheel_tools = args.iter().any(|a| a == "--wheel-tools");
-            let wheel_actions = args.iter().any(|a| a == "--wheel-actions");
             let wheel_convert = args.iter().any(|a| a == "--wheel-convert");
             let batch_flag = args.iter().any(|a| a == "--batch");
             let settings_flag = args.iter().any(|a| a == "--settings");
@@ -2259,10 +2465,10 @@ pub fn run() {
             if settings_flag {
                 open_settings_window(&handle, tab_arg.as_deref());
             } else if !open_files.is_empty() {
-                if batch_flag || (!wheel_tools && !wheel_actions && !wheel_convert && raw_cli_paths.iter().any(|p| p.is_dir())) {
+                if batch_flag || (!wheel_tools && !wheel_convert && raw_cli_paths.iter().any(|p| p.is_dir())) {
                     open_batch_window(&handle, open_files);
                 } else {
-                    wheel.present_picker(open_files, wheel_tools, wheel_actions);
+                    wheel.present_picker(open_files, wheel_tools);
                 }
             } else if background {
                 let marker = AppSettings::first_launch_marker();
@@ -2443,6 +2649,12 @@ pub fn run() {
             cmd_start_pdf_editor,
             cmd_run_compress,
             cmd_run_shift_subtitles,
+            cmd_run_merge_subtitles,
+            cmd_run_utf8_subtitles,
+            cmd_run_mute_video,
+            cmd_run_rotate_video,
+            cmd_run_join_audio,
+            cmd_run_fade_audio,
             cmd_run_edit_metadata,
             cmd_run_edit_image,
             cmd_run_frame_image,
