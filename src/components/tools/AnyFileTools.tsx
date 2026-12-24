@@ -390,3 +390,89 @@ export function MetadataEditorTool({ session }: { session: ToolSessionPayload })
     </FormShell>
   );
 }
+
+export function ShiftSubtitlesTool({ session }: { session: ToolSessionPayload }) {
+  const [offsetSec, setOffsetSec] = useState<number>(0);
+  const [stripFormatting, setStripFormatting] = useState<boolean>(false);
+  const [busy, setBusy] = useState(false);
+
+  const subtitle =
+    session.files.length === 1
+      ? fileBaseName(session.files[0])
+      : `${session.files.length} subtitle files`;
+
+  const apply = async () => {
+    setBusy(true);
+    const offsetMs = Math.round(offsetSec * 1000);
+    await invoke("cmd_run_shift_subtitles", {
+      files: session.files,
+      offsetMs,
+      stripFormatting,
+    });
+    closeToolSession(session.sessionId);
+  };
+
+  return (
+    <FormShell
+      title="Shift subtitles"
+      subtitle={subtitle}
+      applyLabel="Apply shift"
+      onApply={apply}
+      onCancel={() => closeToolSession(session.sessionId)}
+      busy={busy}
+      canApply={offsetSec !== 0 || stripFormatting}
+      footerLeft={
+        offsetSec === 0
+          ? stripFormatting
+            ? "Strip tags only"
+            : "Choose an offset or strip tags"
+          : `Shift ${offsetSec > 0 ? "+" : ""}${offsetSec.toFixed(1)}s`
+      }
+    >
+      <div className="ot-card p-5 space-y-3">
+        <FormRow
+          label="Time offset"
+          htmlFor="sub-offset-sec"
+          hint={offsetSec === 0 ? "No shift" : `${offsetSec > 0 ? "+" : ""}${offsetSec.toFixed(2)} s`}
+        >
+          <div className="flex flex-wrap gap-2 mb-2.5">
+            {[-5, -1, -0.5, 0.5, 1, 5].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                onClick={() => setOffsetSec((prev) => Math.round((prev + delta) * 100) / 100)}
+                className="ot-btn px-3 py-1.5 rounded-md text-[13px] border border-[var(--ot-control-border)] bg-[var(--ot-control)] ot-tabular"
+              >
+                {delta > 0 ? `+${delta}s` : `${delta}s`}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setOffsetSec(0)}
+              className="ot-btn px-3 py-1.5 rounded-md text-[13px] border border-[var(--ot-control-border)] bg-[var(--ot-control)] text-[var(--ot-ink-muted)]"
+            >
+              Reset
+            </button>
+          </div>
+          <input
+            id="sub-offset-sec"
+            type="number"
+            step={0.1}
+            value={offsetSec}
+            onChange={(e) => setOffsetSec(Number(e.target.value) || 0)}
+            className="ot-input ot-tabular w-full rounded-lg border border-[var(--ot-control-border)] bg-[var(--ot-control)] px-3.5 py-2 text-[14px]"
+          />
+        </FormRow>
+      </div>
+
+      <div className="ot-card p-5">
+        <CheckboxControl
+          id="sub-strip-tags"
+          label="Strip inline styling tags (HTML / ASS formatting)"
+          checked={stripFormatting}
+          onChange={setStripFormatting}
+        />
+      </div>
+    </FormShell>
+  );
+}
