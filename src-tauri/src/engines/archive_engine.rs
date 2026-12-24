@@ -34,7 +34,18 @@ fn unpack_zip(source: &Path, dest_dir: &Path) -> Result<(), String> {
     let mut total_bytes: u64 = 0;
 
     for idx in 0..total_entries {
-        let mut entry = archive.by_index(idx).map_err(|e| e.to_string())?;
+        let mut entry = archive.by_index(idx).map_err(|e| {
+            let msg = e.to_string();
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("password") || lower.contains("encrypt") || lower.contains("aes") {
+                "This ZIP archive is password-protected. Please unlock it with 7-Zip or Windows Explorer first.".to_string()
+            } else {
+                msg
+            }
+        })?;
+        if entry.encrypted() {
+            return Err("This ZIP archive is password-protected. Please unlock it with 7-Zip or Windows Explorer first.".into());
+        }
         let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
             return Err("ZIP contains an unsafe path.".into());
         };
@@ -161,8 +172,14 @@ pub fn convert(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), Str
     match req.source_format {
         FileFormat::Zip => unpack_zip(req.source, &work_dir)?,
         FileFormat::SevenZ => {
-            sevenz_rust::decompress_file(req.source, &work_dir)
-                .map_err(|e| format!("Could not read 7Z archive: {e}"))?;
+            sevenz_rust::decompress_file(req.source, &work_dir).map_err(|e| {
+                let msg = e.to_string();
+                if msg.to_ascii_lowercase().contains("password") || msg.to_ascii_lowercase().contains("encrypt") {
+                    "This 7Z archive is password-protected. Please unlock it with 7-Zip first.".to_string()
+                } else {
+                    format!("Could not read 7Z archive: {msg}")
+                }
+            })?;
         }
         FileFormat::Tar => {
             let f = File::open(req.source).map_err(|e| format!("Could not open TAR: {e}"))?;
@@ -210,8 +227,14 @@ pub fn extract_archive(source: &Path, dest_dir: &Path) -> Result<PathBuf, String
     match fmt {
         FileFormat::Zip => unpack_zip(source, dest_dir)?,
         FileFormat::SevenZ => {
-            sevenz_rust::decompress_file(source, dest_dir)
-                .map_err(|e| format!("Could not extract 7Z archive: {e}"))?;
+            sevenz_rust::decompress_file(source, dest_dir).map_err(|e| {
+                let msg = e.to_string();
+                if msg.to_ascii_lowercase().contains("password") || msg.to_ascii_lowercase().contains("encrypt") {
+                    "This 7Z archive is password-protected. Please unlock it with 7-Zip first.".to_string()
+                } else {
+                    format!("Could not extract 7Z archive: {msg}")
+                }
+            })?;
         }
         FileFormat::Tar => {
             let f = File::open(source).map_err(|e| format!("Could not open TAR: {e}"))?;
@@ -318,4 +341,55 @@ pub fn create_zip_from_paths(sources: &[PathBuf], destination: &Path) -> Result<
     }
     zip.finish().map_err(|e| e.to_string())?;
     Ok(destination.to_path_buf())
+}
+
+/// Compresses one or more files/folders into a `.7z` archive.
+pub fn create_sevenz_from_paths(sources: &[PathBuf], destination: &Path) -> Result<PathBuf, String> {
+    if sources.is_empty() {
+        return Err("No files selected to archive.".into());
+    }
+    let work_dir = std::env::temp_dir().join(format!("wheel-7z-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&work_dir).map_err(|e| format!("Failed creating staging folder: {e}"))?;
+    let _guard = TempDirGuard(work_dir.clone());
+    stage_sources_into(sources, &work_dir)?;
+    sevenz_rust::compress_to_path(&work_dir, destination)
+        .map_err(|e| format!("Could not create 7Z archive: {e}"))?;
+    Ok(destination.to_path_buf())
+}
+
+/// Compresses one or more files/folders into a `.tar.gz` archive.
+pub fn create_targz_from_paths(sources: &[PathBuf], destination: &Path) -> Result<PathBuf, String> {
+    if sources.is_empty() {
+        return Err("No files selected to archive.".into());
+    }
+    let work_dir = std::env::temp_dir().join(format!("wheel-tgz-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&work_dir).map_err(|e| format!("Failed creating staging folder: {e}"))?;
+    let _guard = TempDirGuard(work_dir.clone());
+    stage_sources_into(sources, &work_dir)?;
+    let out = File::create(destination).map_err(|e| format!("Failed creating TAR.GZ: {e}"))?;
+    let gz = GzEncoder::new(out, Compression::default());
+    let gz = pack_tar_writer(&work_dir, gz)?;
+    gz.finish().map_err(|e| e.to_string())?;
+    Ok(destination.to_path_buf())
+}
+
+fn stage_sources_into(sources: &[PathBuf], work_dir: &Path) -> Result<(), String> {
+    for src in sources {
+        let Some(name) = src.file_name() else { continue };
+        let dst = work_dir.join(name);
+        if src.is_file() {
+            fs::copy(src, &dst).map_err(|e| format!("Failed copying {}: {e}", name.to_string_lossy()))?;
+        } else if src.is_dir() {
+            let mut nested = Vec::new();
+            collect_relative_files(src, src, &mut nested)?;
+            for (rel, abs) in nested {
+                let target = dst.join(rel);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                fs::copy(&abs, &target).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
 }
