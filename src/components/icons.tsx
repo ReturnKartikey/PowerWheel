@@ -1,5 +1,6 @@
 import {
   Camera,
+  Clock,
   Copy,
   Crop,
   EyeOff,
@@ -7,6 +8,7 @@ import {
   FileText,
   Files,
   Folder,
+  FolderOpen,
   Frame,
   Gauge,
   Hash,
@@ -105,6 +107,10 @@ export function SymbolIcon({
       return <Layers {...props} />;
     case "folder":
       return <Folder {...props} />;
+    case "folder-open":
+      return <FolderOpen {...props} />;
+    case "clock":
+      return <Clock {...props} />;
     case "copy":
       return <Copy {...props} />;
     case "file-plus":
