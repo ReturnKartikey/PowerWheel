@@ -59,17 +59,6 @@ function wedgePath(
   const [i2x, i2y] = pt(r0, endAngle - phiInner);
   const [i1x, i1y] = pt(r0, startAngle + phiInner);
 
-  const [o2cx, o2cy] = pt(r1 - k, endAngle - phiOuter);
-  const [o2tx, o2ty] = [
-    o2cx + Math.cos(endAngle) * k,
-    o2cy + Math.sin(endAngle) * k,
-  ];
-  const [i2cx, i2cy] = pt(r0 + k, endAngle - phiInner);
-  const [i2tx, i2ty] = [
-    i2cx + Math.cos(endAngle) * k,
-    i2cy + Math.sin(endAngle) * k,
-  ];
-
   // Simplified crisp rounded sector via quadratic corner curves
   const [cO2x, cO2y] = pt(r1, endAngle - halfGap / r1);
   const [eO2x, eO2y] = pt(r1 - k, endAngle - halfGap / r1);
@@ -80,11 +69,6 @@ function wedgePath(
   const [eI1x, eI1y] = pt(r0 + k, startAngle + halfGap / r0);
   const [eO1x, eO1y] = pt(r1 - k, startAngle + halfGap / r1);
   const [cO1x, cO1y] = pt(r1, startAngle + halfGap / r1);
-
-  void o2tx;
-  void o2ty;
-  void i2tx;
-  void i2ty;
 
   const largeArc = endAngle - startAngle - 2 * phiOuter > Math.PI ? 1 : 0;
   const largeArcIn = endAngle - startAngle - 2 * phiInner > Math.PI ? 1 : 0;
@@ -204,24 +188,42 @@ export function GlassWheel({
         <div className="absolute inset-0 flex items-center justify-center p-4">
           <div
             className="px-5 py-3 rounded-2xl text-center max-w-[300px]"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(22,25,32,0.56) 100%)",
-              backdropFilter: "blur(20px) saturate(160%)",
-              border: "1px solid rgba(255,255,255,0.38)",
-              color: "#ffffff",
-              boxShadow:
-                "inset 0 1px 0 rgba(255,255,255,0.48), 0 14px 36px rgba(0,0,0,0.32)",
-            }}
+            style={
+              isLight
+                ? {
+                    background:
+                      "linear-gradient(180deg, rgba(255,255,255,0.92) 0%, rgba(241,245,249,0.88) 100%)",
+                    backdropFilter: "blur(20px) saturate(160%)",
+                    border: "1px solid rgba(15,23,42,0.14)",
+                    color: "#0f172a",
+                    boxShadow:
+                      "inset 0 1px 0 rgba(255,255,255,0.9), 0 14px 36px rgba(15,23,42,0.14)",
+                  }
+                : {
+                    background:
+                      "linear-gradient(180deg, rgba(255,255,255,0.24) 0%, rgba(22,25,32,0.56) 100%)",
+                    backdropFilter: "blur(20px) saturate(160%)",
+                    border: "1px solid rgba(255,255,255,0.38)",
+                    color: "#ffffff",
+                    boxShadow:
+                      "inset 0 1px 0 rgba(255,255,255,0.48), 0 14px 36px rgba(0,0,0,0.32)",
+                  }
+            }
           >
             <div
               className="text-[13px] font-semibold"
-              style={{ textShadow: "0 1px 2px rgba(0,0,0,0.5)" }}
+              style={{ textShadow: isLight ? "none" : "0 1px 2px rgba(0,0,0,0.5)" }}
             >
               {emptyMessage}
             </div>
             {emptyDetail && (
-              <div className="text-[11px] ot-mono text-white/80 truncate mt-0.5">{emptyDetail}</div>
+              <div
+                className={`text-[11px] ot-mono truncate mt-0.5 ${
+                  isLight ? "text-slate-600" : "text-white/80"
+                }`}
+              >
+                {emptyDetail}
+              </div>
             )}
           </div>
         </div>
