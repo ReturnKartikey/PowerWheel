@@ -956,7 +956,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         <SettingRow
                           icon={<PanelBottom size={17} strokeWidth={1.75} />}
                           title="Close window to system tray"
-                          description="Clicking the close button keeps Wheel active in the background tray instead of quitting."
+                          description="Clicking the close button keeps PowerWheel active in the background tray instead of quitting."
                           htmlFor={closeTraySwitchId}
                         >
                           <SwitchToggle
@@ -984,7 +984,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         <SettingRow
                           icon={<MousePointerClick size={17} strokeWidth={1.75} />}
                           title="Windows Explorer right-click menu"
-                          description="Add Wheel Convert, Tools, and Actions options when right-clicking files or folders."
+                          description="Add PowerWheel Convert, Tools, and Actions options when right-clicking files or folders."
                           htmlFor={explorerCtxSwitchId}
                         >
                           <SwitchToggle
@@ -2453,7 +2453,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                       fbCategory === "bug"
                         ? "What went wrong?"
                         : fbCategory === "suggestion"
-                          ? "What would make Wheel better?"
+                          ? "What would make PowerWheel better?"
                           : "How can we help?"
                     }
                     className="w-full px-3 py-2 rounded-[6px] text-[13px] border border-[var(--ot-control-border)] bg-[var(--ot-control)] text-[var(--ot-ink)] ot-input"
