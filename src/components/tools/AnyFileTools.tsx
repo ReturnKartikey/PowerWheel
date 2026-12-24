@@ -11,6 +11,7 @@ import {
   FormRow,
   FormShell,
   NumberField,
+  OrderedFileList,
   SidebarSection,
 } from "./ToolShell";
 
@@ -465,12 +466,174 @@ export function ShiftSubtitlesTool({ session }: { session: ToolSessionPayload })
         </FormRow>
       </div>
 
-      <div className="ot-card p-5">
+      <div className="ot-card p-5 space-y-3">
         <CheckboxControl
           id="sub-strip-tags"
           label="Strip inline styling tags (HTML / ASS formatting)"
           checked={stripFormatting}
           onChange={setStripFormatting}
+        />
+        <div className="pt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await invoke("cmd_run_utf8_subtitles", { files: session.files });
+              closeToolSession(session.sessionId);
+            }}
+            className="ot-btn ot-btn-secondary px-3 py-1.5 rounded-md text-[13px] border border-[var(--ot-control-border)] bg-[var(--ot-control)]"
+          >
+            Re-encode to UTF-8
+          </button>
+          {session.files.length >= 2 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                await invoke("cmd_run_merge_subtitles", { files: session.files });
+                closeToolSession(session.sessionId);
+              }}
+              className="ot-btn ot-btn-secondary px-3 py-1.5 rounded-md text-[13px] border border-[var(--ot-control-border)] bg-[var(--ot-control)]"
+            >
+              Merge bilingual ({fileBaseName(session.files[0])} + {fileBaseName(session.files[1])})
+            </button>
+          )}
+        </div>
+      </div>
+    </FormShell>
+  );
+}
+
+export function RotateVideoTool({ session }: { session: ToolSessionPayload }) {
+  const [degrees, setDegrees] = useState<number>(90);
+  const [busy, setBusy] = useState(false);
+
+  const apply = async () => {
+    setBusy(true);
+    await invoke("cmd_run_rotate_video", { files: session.files, degrees });
+    closeToolSession(session.sessionId);
+  };
+
+  return (
+    <FormShell
+      title="Rotate video"
+      applyLabel={`Rotate ${degrees}°`}
+      onApply={apply}
+      onCancel={() => closeToolSession(session.sessionId)}
+      busy={busy}
+    >
+      <div className="ot-card p-5 grid grid-cols-3 gap-3">
+        {[
+          { deg: 90, label: "90° CW" },
+          { deg: 180, label: "180°" },
+          { deg: 270, label: "90° CCW" },
+        ].map((item) => {
+          const active = degrees === item.deg;
+          return (
+            <button
+              key={item.deg}
+              type="button"
+              onClick={() => setDegrees(item.deg)}
+              className={`ot-btn px-4 py-3.5 rounded-xl border text-[14.5px] font-semibold ot-tabular ${
+                active
+                  ? "border-[var(--ot-accent)] bg-[var(--ot-accent-soft)] text-[var(--ot-accent)]"
+                  : "border-[var(--ot-card-border)] bg-[var(--ot-control)]"
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+    </FormShell>
+  );
+}
+
+export function JoinAudioTool({ session }: { session: ToolSessionPayload }) {
+  const [files, setFiles] = useState<string[]>(session.files);
+  const [busy, setBusy] = useState(false);
+
+  const apply = async () => {
+    setBusy(true);
+    await invoke("cmd_run_join_audio", { files });
+    closeToolSession(session.sessionId);
+  };
+
+  return (
+    <FormShell
+      title="Join audio"
+      applyLabel="Join"
+      onApply={apply}
+      onCancel={() => closeToolSession(session.sessionId)}
+      busy={busy}
+      canApply={files.length >= 2}
+    >
+      <OrderedFileList
+        files={files}
+        onChange={setFiles}
+        minFiles={2}
+        extensions={["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "aiff", "wma", "m4r"]}
+        filterName="Audio files"
+      />
+    </FormShell>
+  );
+}
+
+export function FadeAudioTool({ session }: { session: ToolSessionPayload }) {
+  const [fadeIn, setFadeIn] = useState<number>(1.5);
+  const [fadeOut, setFadeOut] = useState<number>(2.0);
+  const [duration, setDuration] = useState<number>(0);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    invoke<{ duration: number }>("cmd_probe_media", { path: session.files[0] })
+      .then((info) => setDuration(info.duration || 0))
+      .catch(() => {});
+  }, [session.files]);
+
+  const apply = async () => {
+    setBusy(true);
+    await invoke("cmd_run_fade_audio", {
+      file: session.files[0],
+      fadeInSec: fadeIn,
+      fadeOutSec: fadeOut,
+      duration,
+    });
+    closeToolSession(session.sessionId);
+  };
+
+  return (
+    <FormShell
+      title="Fade audio"
+      applyLabel="Apply fade"
+      onApply={apply}
+      onCancel={() => closeToolSession(session.sessionId)}
+      busy={busy}
+      canApply={fadeIn > 0 || fadeOut > 0}
+      footerLeft={duration > 0 ? `Length ${duration.toFixed(1)}s` : undefined}
+    >
+      <div className="ot-card p-5 space-y-4">
+        <NumberField
+          id="fade-in-sec"
+          label="Fade in"
+          value={fadeIn}
+          min={0}
+          max={30}
+          step={0.1}
+          unit="s"
+          onChange={(v) => setFadeIn(Math.max(0, v))}
+        />
+        <NumberField
+          id="fade-out-sec"
+          label="Fade out"
+          value={fadeOut}
+          min={0}
+          max={30}
+          step={0.1}
+          unit="s"
+          onChange={(v) => setFadeOut(Math.max(0, v))}
         />
       </div>
     </FormShell>
