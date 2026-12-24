@@ -102,6 +102,10 @@ export function MergePdfTool({ session }: { session: ToolSessionPayload }) {
     for (const p of files) {
       if (requestedRef.current.has(p)) continue;
       requestedRef.current.add(p);
+      if (!p.toLowerCase().endsWith(".pdf")) {
+        setCounts((prev) => ({ ...prev, [p]: 1 }));
+        continue;
+      }
       invoke<PdfInfoResp>("cmd_get_pdf_info", { path: p, maxThumbPx: 32 })
         .then((res) => setCounts((prev) => ({ ...prev, [p]: res.pageCount })))
         .catch(() => {
@@ -113,9 +117,11 @@ export function MergePdfTool({ session }: { session: ToolSessionPayload }) {
   useEffect(() => {
     const win = getCurrentWindow();
     const unlisten = win.listen<string[]>("tool:drop-files", (e) => {
-      const pdfs = e.payload.filter((p) => p.toLowerCase().endsWith(".pdf"));
-      if (pdfs.length === 0) return;
-      setFiles((prev) => Array.from(new Set([...prev, ...pdfs])));
+      const supported = e.payload.filter((p) =>
+        /\.(pdf|jpe?g|png|webp|bmp|tiff?|avif|heic)$/i.test(p),
+      );
+      if (supported.length === 0) return;
+      setFiles((prev) => Array.from(new Set([...prev, ...supported])));
     });
     return () => {
       unlisten.then((fn) => fn()).catch(() => {});
@@ -144,10 +150,14 @@ export function MergePdfTool({ session }: { session: ToolSessionPayload }) {
         files={files}
         onChange={setFiles}
         minFiles={2}
-        extensions={["pdf"]}
-        filterName="PDF documents"
+        extensions={["pdf", "jpg", "jpeg", "png", "webp", "bmp", "tiff", "avif", "heic"]}
+        filterName="PDF & image files"
         renderMeta={(p) =>
-          counts[p] ? `${counts[p]} page${counts[p] === 1 ? "" : "s"}` : "Inspecting…"
+          !p.toLowerCase().endsWith(".pdf")
+            ? "1 page (image)"
+            : counts[p]
+              ? `${counts[p]} page${counts[p] === 1 ? "" : "s"}`
+              : "Inspecting…"
         }
       />
     </FormShell>
