@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fileBaseName, TOOLS_META } from "../../types/formats";
 import type { ToolSessionPayload } from "../../types/models";
 import { useWindowMaximized, WindowTitlebar } from "../WindowTitlebar";
-import { CompressTool, MetadataEditorTool } from "./AnyFileTools";
+import { CompressTool, MetadataEditorTool, ShiftSubtitlesTool } from "./AnyFileTools";
 import {
   AudioChannelsTool,
   AudioVisualizerTool,
@@ -139,6 +139,8 @@ export function ToolRoot({ sessionId }: { sessionId: string }) {
         return <OrganizePdfTool session={session} />;
       case "splitPDF":
         return <SplitPdfTool session={session} />;
+      case "shiftSubtitles":
+        return <ShiftSubtitlesTool session={session} />;
     }
   };
 
