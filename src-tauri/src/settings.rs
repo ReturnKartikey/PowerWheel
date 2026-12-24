@@ -100,6 +100,14 @@ pub enum WheelStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub enum DragTriggerMode {
+    #[default]
+    Hold,
+    Press,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub enum HardwareAccel {
     #[default]
     Auto,
@@ -158,7 +166,6 @@ impl DragKeyBinding {
 pub struct DragHotkeys {
     pub convert: DragKeyBinding,
     pub tools: DragKeyBinding,
-    pub actions: DragKeyBinding,
 }
 
 impl Default for DragHotkeys {
@@ -174,13 +181,6 @@ impl Default for DragHotkeys {
             tools: DragKeyBinding {
                 ctrl: false,
                 shift: true,
-                alt: true,
-                key: None,
-                vk: None,
-            },
-            actions: DragKeyBinding {
-                ctrl: true,
-                shift: false,
                 alt: true,
                 key: None,
                 vk: None,
@@ -212,13 +212,12 @@ pub struct AppSettings {
     pub enable_drag_wheels: bool,
     pub explorer_context_menu: bool,
     pub wheel_hover_sound: bool,
+    pub drag_trigger_mode: DragTriggerMode,
     pub drag_hotkeys: DragHotkeys,
     pub hidden_wheel_formats: Vec<String>,
     pub hidden_wheel_tools: Vec<String>,
-    pub hidden_wheel_actions: Vec<String>,
     pub pinned_wheel_formats: Vec<String>,
     pub pinned_wheel_tools: Vec<String>,
-    pub pinned_wheel_actions: Vec<String>,
     pub jpeg_quality: f64,
     pub appearance_mode: AppearanceMode,
     pub sync_windows_accent: bool,
@@ -253,13 +252,12 @@ impl Default for AppSettings {
             enable_drag_wheels: true,
             explorer_context_menu: true,
             wheel_hover_sound: false,
+            drag_trigger_mode: DragTriggerMode::Hold,
             drag_hotkeys: DragHotkeys::default(),
             hidden_wheel_formats: Vec::new(),
             hidden_wheel_tools: Vec::new(),
-            hidden_wheel_actions: Vec::new(),
             pinned_wheel_formats: Vec::new(),
             pinned_wheel_tools: Vec::new(),
-            pinned_wheel_actions: Vec::new(),
             jpeg_quality: 0.90,
             appearance_mode: AppearanceMode::System,
             sync_windows_accent: false,
@@ -467,8 +465,7 @@ pub fn sync_explorer_context_menu(enabled: bool) -> Result<(), String> {
     for (sub, label, flag) in [
         ("01Convert", "Convert with PowerWheel", "--wheel-convert"),
         ("02Tools", "Edit with PowerWheel Tools", "--wheel-tools"),
-        ("03Actions", "PowerWheel File Actions", "--wheel-actions"),
-        ("04Batch", "Open in PowerWheel Batch Window", "--batch"),
+        ("03Batch", "Open in PowerWheel Batch Window", "--batch"),
     ] {
         let verb_key = format!(r"{FILE_ROOT}\shell\{sub}");
         let cmd_key = format!(r"{verb_key}\command");
@@ -522,17 +519,21 @@ mod tests {
     fn delete_original_defaults_to_false_and_roundtrips() {
         let defaults = AppSettings::default();
         assert!(!defaults.delete_original_after_conversion);
+        assert_eq!(defaults.drag_trigger_mode, super::DragTriggerMode::Hold);
 
         let legacy: AppSettings = serde_json::from_str("{}").expect("legacy empty json parses");
         assert!(!legacy.delete_original_after_conversion);
+        assert_eq!(legacy.drag_trigger_mode, super::DragTriggerMode::Hold);
 
         let mut enabled = AppSettings::default();
         enabled.delete_original_after_conversion = true;
+        enabled.drag_trigger_mode = super::DragTriggerMode::Press;
         enabled.pinned_wheel_formats = vec!["jpg".into(), "pdf".into()];
         enabled.pinned_wheel_tools = vec!["mergePDF".into()];
         let json = serde_json::to_string(&enabled).expect("serialize settings");
         let parsed: AppSettings = serde_json::from_str(&json).expect("deserialize settings");
         assert!(parsed.delete_original_after_conversion);
+        assert_eq!(parsed.drag_trigger_mode, super::DragTriggerMode::Press);
         assert_eq!(parsed.pinned_wheel_formats, vec!["jpg", "pdf"]);
         assert_eq!(parsed.pinned_wheel_tools, vec!["mergePDF"]);
         assert!(legacy.pinned_wheel_formats.is_empty());
