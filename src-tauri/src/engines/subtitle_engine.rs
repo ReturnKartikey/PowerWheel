@@ -339,3 +339,31 @@ pub fn shift_file(
     fs::write(destination, output.as_bytes()).map_err(|e| format!("Failed writing subtitles: {e}"))?;
     Ok(())
 }
+
+/// Merges two subtitle files into a single bilingual track sorted by start timestamp.
+pub fn merge_bilingual(
+    primary: &Path,
+    secondary: &Path,
+    format: FileFormat,
+    destination: &Path,
+) -> Result<(), String> {
+    let p_fmt = FileFormat::detect(primary).unwrap_or(format);
+    let s_fmt = FileFormat::detect(secondary).unwrap_or(format);
+    let mut cues = parse(&read_text_lossy(primary)?, p_fmt);
+    let extra = parse(&read_text_lossy(secondary)?, s_fmt);
+    if cues.is_empty() && extra.is_empty() {
+        return Err("No valid subtitle cues found in either file.".into());
+    }
+    cues.extend(extra);
+    cues.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    let output = serialize(&cues, format);
+    fs::write(destination, output.as_bytes()).map_err(|e| format!("Failed writing merged subtitles: {e}"))?;
+    Ok(())
+}
+
+/// Re-encodes a subtitle/text file (e.g. legacy Windows-1252 / ISO-8859-1) to clean UTF-8.
+pub fn reencode_utf8(source: &Path, destination: &Path) -> Result<(), String> {
+    let text = read_text_lossy(source)?;
+    fs::write(destination, text.as_bytes()).map_err(|e| format!("Failed writing UTF-8 subtitles: {e}"))?;
+    Ok(())
+}
