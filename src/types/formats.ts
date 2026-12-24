@@ -26,6 +26,7 @@ export type FileFormat =
   | "opus"
   | "aiff"
   | "wma"
+  | "m4r"
   | "mp4"
   | "m4v"
   | "mov"
@@ -34,6 +35,9 @@ export type FileFormat =
   | "avi"
   | "wmv"
   | "ts"
+  | "flv"
+  | "3gp"
+  | "ogv"
   | "pdf"
   | "docx"
   | "txt"
@@ -80,6 +84,7 @@ export const FORMAT_META: Record<FileFormat, FormatMeta> = {
   opus: { id: "opus", displayName: "OPUS", extension: "opus", category: "audio", aliases: ["opus"] },
   aiff: { id: "aiff", displayName: "AIFF", extension: "aiff", category: "audio", aliases: ["aiff", "aif"] },
   wma: { id: "wma", displayName: "WMA", extension: "wma", category: "audio", aliases: ["wma"] },
+  m4r: { id: "m4r", displayName: "M4R", extension: "m4r", category: "audio", aliases: ["m4r"] },
   mp4: { id: "mp4", displayName: "MP4", extension: "mp4", category: "video", aliases: ["mp4"] },
   m4v: { id: "m4v", displayName: "M4V", extension: "m4v", category: "video", aliases: ["m4v"] },
   mov: { id: "mov", displayName: "MOV", extension: "mov", category: "video", aliases: ["mov", "qt"] },
@@ -88,6 +93,9 @@ export const FORMAT_META: Record<FileFormat, FormatMeta> = {
   avi: { id: "avi", displayName: "AVI", extension: "avi", category: "video", aliases: ["avi"] },
   wmv: { id: "wmv", displayName: "WMV", extension: "wmv", category: "video", aliases: ["wmv"] },
   ts: { id: "ts", displayName: "TS", extension: "ts", category: "video", aliases: ["ts", "mts", "m2ts"] },
+  flv: { id: "flv", displayName: "FLV", extension: "flv", category: "video", aliases: ["flv"] },
+  "3gp": { id: "3gp", displayName: "3GP", extension: "3gp", category: "video", aliases: ["3gp", "3g2"] },
+  ogv: { id: "ogv", displayName: "OGV", extension: "ogv", category: "video", aliases: ["ogv"] },
   pdf: { id: "pdf", displayName: "PDF", extension: "pdf", category: "document", aliases: ["pdf"] },
   docx: { id: "docx", displayName: "DOCX", extension: "docx", category: "document", aliases: ["docx"] },
   txt: { id: "txt", displayName: "TXT", extension: "txt", category: "document", aliases: ["txt", "text", "log"] },
@@ -134,7 +142,11 @@ export type ToolID =
   | "mergePDF"
   | "organizePDF"
   | "splitPDF"
-  | "shiftSubtitles";
+  | "shiftSubtitles"
+  | "muteVideo"
+  | "rotateVideo"
+  | "joinAudio"
+  | "fadeAudio";
 
 export interface ToolMeta {
   id: ToolID;
@@ -173,9 +185,13 @@ export const TOOLS_META: Record<ToolID, ToolMeta> = {
   organizePDF: { id: "organizePDF", title: "Organize PDF pages", progressTitle: "Organizing", radialLabel: "ORGANIZE", categories: ["document"], arity: "any" },
   splitPDF: { id: "splitPDF", title: "Split PDF", progressTitle: "Splitting", radialLabel: "SPLIT", categories: ["document"], arity: "single" },
   shiftSubtitles: { id: "shiftSubtitles", title: "Shift subtitles", progressTitle: "Shifting subtitles", radialLabel: "SHIFT SUBS", categories: ["subtitle"], arity: "any" },
+  muteVideo: { id: "muteVideo", title: "Mute video", progressTitle: "Muting", radialLabel: "MUTE", categories: ["video"], arity: "any" },
+  rotateVideo: { id: "rotateVideo", title: "Rotate video", progressTitle: "Rotating", radialLabel: "ROTATE", categories: ["video"], arity: "any" },
+  joinAudio: { id: "joinAudio", title: "Join audio", progressTitle: "Joining", radialLabel: "JOIN", categories: ["audio"], arity: "multiple" },
+  fadeAudio: { id: "fadeAudio", title: "Fade audio", progressTitle: "Fading", radialLabel: "FADE", categories: ["audio"], arity: "single" },
 };
 
-export type FileActionId = "reveal" | "copy" | "paths" | "duplicate" | "hash" | "extract" | "zip";
+export type FileActionId = "reveal" | "copy" | "paths" | "duplicate" | "hash" | "extract" | "zip" | "sevenZ" | "tarGz";
 
 export interface FileActionMeta {
   id: FileActionId;
@@ -190,6 +206,8 @@ export const FILE_ACTIONS: FileActionMeta[] = [
   { id: "hash", label: "SHA-256" },
   { id: "extract", label: "Extract" },
   { id: "zip", label: "Zip files" },
+  { id: "sevenZ", label: "7Z archive" },
+  { id: "tarGz", label: "TAR.GZ" },
 ];
 
 export function detectFormat(filePath: string): FileFormat | null {
