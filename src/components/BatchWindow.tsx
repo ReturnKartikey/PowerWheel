@@ -536,7 +536,7 @@ export function BatchWindow() {
       }}
     >
       <WindowTitlebar
-        title="Wheel"
+        title="PowerWheel"
         isMaximized={isMaximized}
         onToggleMaximize={toggleMaximize}
         center={
