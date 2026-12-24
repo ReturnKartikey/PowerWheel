@@ -235,6 +235,46 @@ pub fn run_file_action(action: FileActionId, paths: &[PathBuf]) -> Result<String
             crate::engines::archive_engine::create_zip_from_paths(paths, &dest)?;
             Ok(format!("Created {}.", crate::paths::file_name(&dest)))
         }
+        FileActionId::SevenZ => {
+            let Some(first) = paths.first() else {
+                return Err("No files selected to archive.".into());
+            };
+            let parent = first.parent().unwrap_or_else(|| Path::new("."));
+            let base = if paths.len() == 1 {
+                crate::paths::stripped_base_name(&crate::paths::file_name(first))
+            } else {
+                "archive".into()
+            };
+            let dest = crate::paths::unique_url(
+                parent,
+                &base,
+                if paths.len() == 1 { "" } else { "bundle" },
+                "7z",
+                &HashSet::new(),
+            );
+            crate::engines::archive_engine::create_sevenz_from_paths(paths, &dest)?;
+            Ok(format!("Created {}.", crate::paths::file_name(&dest)))
+        }
+        FileActionId::TarGz => {
+            let Some(first) = paths.first() else {
+                return Err("No files selected to archive.".into());
+            };
+            let parent = first.parent().unwrap_or_else(|| Path::new("."));
+            let base = if paths.len() == 1 {
+                crate::paths::stripped_base_name(&crate::paths::file_name(first))
+            } else {
+                "archive".into()
+            };
+            let dest = crate::paths::unique_url(
+                parent,
+                &base,
+                if paths.len() == 1 { "" } else { "bundle" },
+                "tar.gz",
+                &HashSet::new(),
+            );
+            crate::engines::archive_engine::create_targz_from_paths(paths, &dest)?;
+            Ok(format!("Created {}.", crate::paths::file_name(&dest)))
+        }
     }
 }
 
