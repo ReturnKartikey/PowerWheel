@@ -116,6 +116,15 @@ pub fn codec_arguments_for_encoder(
         FileFormat::Wmv => vec![
             "-c:v", "wmv2", "-q:v", "4", "-c:a", "wmav2", "-f", "asf",
         ],
+        FileFormat::Flv => vec![
+            "-c:v", "flv", "-q:v", "4", "-c:a", "libmp3lame", "-ar", "44100", "-f", "flv",
+        ],
+        FileFormat::ThreeGp => vec![
+            "-c:v", "mpeg4", "-q:v", "5", "-c:a", "aac", "-ar", "44100", "-f", "3gp",
+        ],
+        FileFormat::Ogv => vec![
+            "-c:v", "libtheora", "-q:v", "6", "-c:a", "libvorbis", "-q:a", "4", "-f", "ogg",
+        ],
         _ => vec![],
     }
     .into_iter()
@@ -123,7 +132,7 @@ pub fn codec_arguments_for_encoder(
     .collect();
 
     if let Some(vbr) = video_bitrate {
-        if !matches!(target, FileFormat::Webm | FileFormat::Avi | FileFormat::Wmv) {
+        if !matches!(target, FileFormat::Webm | FileFormat::Avi | FileFormat::Wmv | FileFormat::Flv | FileFormat::ThreeGp | FileFormat::Ogv) {
             args.extend([
                 "-b:v".into(),
                 vbr.to_string(),
@@ -142,7 +151,7 @@ pub fn codec_arguments_for_encoder(
     }
 
     if let Some(abr) = audio_bitrate {
-        if !matches!(target, FileFormat::Avi | FileFormat::Wmv) {
+        if !matches!(target, FileFormat::Avi | FileFormat::Wmv | FileFormat::Ogv) {
             args.extend(["-b:a".into(), abr.to_string()]);
         }
     }
@@ -264,6 +273,31 @@ pub fn ffmpeg_convert_with_accel(
         return ffmpeg::run_streaming(ffmpeg_path, &args, "Creating GIF", duration, cancel, on_progress);
     }
 
+    if target == FileFormat::Webp {
+        let mut args = vec![
+            "-i".into(),
+            source.to_string_lossy().to_string(),
+        ];
+        if !video_filters.is_empty() {
+            args.extend(["-vf".into(), video_filters.join(",")]);
+        }
+        args.extend([
+            "-c:v".into(),
+            "libwebp".into(),
+            "-loop".into(),
+            "0".into(),
+            "-lossless".into(),
+            "0".into(),
+            "-q:v".into(),
+            "75".into(),
+            "-an".into(),
+            "-f".into(),
+            "webp".into(),
+            destination.to_string_lossy().to_string(),
+        ]);
+        return ffmpeg::run_streaming(ffmpeg_path, &args, "Converting to animated WEBP", duration, cancel, on_progress);
+    }
+
     let mut base_args = vec![
         "-i".into(),
         source.to_string_lossy().to_string(),
@@ -295,12 +329,12 @@ pub fn ffmpeg_convert_with_accel(
 }
 
 pub fn convert(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), String> {
-    if req.target == FileFormat::Mp3 {
+    if matches!(req.target, FileFormat::Mp3 | FileFormat::M4r) {
         return audio_engine::ffmpeg_convert(
             &req.settings.ffmpeg_path,
             req.source,
             stage_path,
-            FileFormat::Mp3,
+            req.target,
             &[],
             None,
             req.cancel,
