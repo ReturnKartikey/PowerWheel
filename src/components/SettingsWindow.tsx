@@ -13,7 +13,6 @@ import {
   Check,
   CheckCircle2,
   CircleDashed,
-  Command,
   Copy,
   Cpu,
   Download,
@@ -62,7 +61,7 @@ import {
   type FFmpegHealth,
   type UpdateCheckResult,
 } from "../types/models";
-import { FILE_ACTIONS, FORMAT_META, TOOLS_META } from "../types/formats";
+import { FORMAT_META, TOOLS_META } from "../types/formats";
 import { BrandHeroTile, BrandLogo, type SettingsTab } from "./BrandArtwork";
 import { CustomSelect } from "./CustomSelect";
 import { useWindowMaximized, WindowTitlebar } from "./WindowTitlebar";
@@ -80,7 +79,7 @@ const TABS: { id: SettingsTab; title: string; subtitle: string; Icon: typeof Set
   { id: "about", title: "About", subtitle: "Updates, diagnostics, and open-source info.", Icon: Info },
 ];
 
-type HotkeySlot = "convert" | "tools" | "actions";
+type HotkeySlot = "convert" | "tools";
 type ModalKind = "welcome" | "whats-new" | "changelog" | "privacy" | "licenses" | "feedback" | null;
 
 interface SearchEntry {
@@ -100,8 +99,8 @@ const SEARCH_INDEX: SearchEntry[] = [
   { id: "start-tray", tab: "general", tabLabel: "General", title: "Start minimized to system tray", description: "Keep the main window hidden on launch so only the tray icon appears.", keywords: "minimized tray background hide boot launch" },
   { id: "close-tray", tab: "general", tabLabel: "General", title: "Close window to system tray", description: "Clicking the close button keeps Wheel active in the background tray instead of quitting.", keywords: "close hide tray background exit quit" },
   { id: "drag-wheels", tab: "general", tabLabel: "General", title: "Enable Explorer / Desktop drag wheels", description: "Drag selected files while holding your modifier shortcut to pop open the radial wheel.", keywords: "drag wheel radial explorer desktop modifier" },
-  { id: "explorer-ctx", tab: "general", tabLabel: "General", title: "Windows Explorer right-click menu", description: "Add Wheel Convert, Tools, and Actions options when right-clicking files or folders.", keywords: "context menu right click shell explorer menu" },
-  { id: "keybindings", tab: "general", tabLabel: "General", title: "Drag modifiers & keybindings", description: "Customize modifier keys for Conversion wheel, Tools wheel, and File actions.", keywords: "hotkey shortcut keybind shift ctrl alt conversion tools actions reset" },
+  { id: "explorer-ctx", tab: "general", tabLabel: "General", title: "Windows Explorer right-click menu", description: "Add PowerWheel Convert and Tools options when right-clicking files or folders.", keywords: "context menu right click shell explorer menu" },
+  { id: "keybindings", tab: "general", tabLabel: "General", title: "Drag modifiers & keybindings", description: "Customize modifier keys for Conversion wheel and Tools wheel.", keywords: "hotkey shortcut keybind shift ctrl alt conversion tools reset" },
   { id: "excluded-apps", tab: "general", tabLabel: "General", title: "Excluded applications", description: "Disable drag wheels when drags begin inside specific .exe applications.", keywords: "exclude ignore blacklist photoshop exe running app" },
   { id: "theme", tab: "appearance", tabLabel: "Appearance", title: "Theme", description: "Switch between System, Light, and Dark color schemes.", keywords: "theme dark light system appearance color" },
   { id: "windows-accent", tab: "appearance", tabLabel: "Appearance", title: "Sync with Windows accent color", description: "Match buttons, switches, radial wheels, and highlights to your Windows accent color.", keywords: "accent color windows sync orange theme highlight" },
@@ -109,7 +108,7 @@ const SEARCH_INDEX: SearchEntry[] = [
   { id: "island-surface", tab: "appearance", tabLabel: "Appearance", title: "Island surface", description: "Pure black or translucent Glass surface for the notch pill.", keywords: "notch island glass black surface backdrop" },
   { id: "wheel-style", tab: "appearance", tabLabel: "Appearance", title: "Wheel style", description: "Choose Precision dial or Rounded petals geometry for Explorer radial wheels.", keywords: "wheel style precision dial rounded petals geometry" },
   { id: "wheel-size", tab: "appearance", tabLabel: "Appearance", title: "Wheel size", description: "Resize the radial wheel diameter (280px to 560px).", keywords: "wheel size resize scale diameter bigger smaller" },
-  { id: "wheel-customize", tab: "appearance", tabLabel: "Appearance", title: "Customize wheel items", description: "Choose which formats, tools, and file actions stay visible in your radial wheels.", keywords: "customize wheel items choose formats tools actions hide show" },
+  { id: "wheel-customize", tab: "appearance", tabLabel: "Appearance", title: "Customize wheel items", description: "Choose which formats and tools stay visible in your radial wheels.", keywords: "customize wheel items choose formats tools hide show" },
   { id: "wheel-hints", tab: "appearance", tabLabel: "Appearance", title: "Show hub hints & file count", description: "Display active selection pill and release prompt inside the wheel.", keywords: "wheel hub hints file count pill label" },
   { id: "wheel-sound", tab: "appearance", tabLabel: "Appearance", title: "Wheel hover sound", description: "Play a subtle click sound when moving across wheel options.", keywords: "sound audio hover tick click wheel" },
   { id: "reduce-motion", tab: "appearance", tabLabel: "Appearance", title: "Reduce motion", description: "Minimize spring transitions on the radial wheel and progress island.", keywords: "reduce motion animation transitions accessibility" },
@@ -302,7 +301,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
   const [isMaximized, toggleMaximize] = useWindowMaximized();
   const [activeModal, setActiveModal] = useState<ModalKind>(null);
 
-  const [wheelCustomTab, setWheelCustomTab] = useState<"formats" | "tools" | "actions">("formats");
+  const [wheelCustomTab, setWheelCustomTab] = useState<"formats" | "tools">("formats");
   const [fbCategory, setFbCategory] = useState<"suggestion" | "bug" | "question">("suggestion");
   const [fbSubject, setFbSubject] = useState("");
   const [fbMessage, setFbMessage] = useState("");
@@ -421,7 +420,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
 
     const commitBinding = (binding: DragKeyBinding) => {
       const current = settings.dragHotkeys ?? DEFAULT_DRAG_HOTKEYS;
-      const otherSlots: HotkeySlot[] = (["convert", "tools", "actions"] as const).filter(
+      const otherSlots: HotkeySlot[] = (["convert", "tools"] as const).filter(
         (s) => s !== recordingSlot
       );
       if (otherSlots.some((s) => sameBinding(current[s], binding))) {
@@ -984,7 +983,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         <SettingRow
                           icon={<MousePointerClick size={17} strokeWidth={1.75} />}
                           title="Windows Explorer right-click menu"
-                          description="Add PowerWheel Convert, Tools, and Actions options when right-clicking files or folders."
+                          description="Add PowerWheel Convert and Tools options when right-clicking files or folders."
                           htmlFor={explorerCtxSwitchId}
                         >
                           <SwitchToggle
@@ -1016,11 +1015,24 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         </button>
                       </div>
                       <section className="ot-card divide-y divide-[var(--ot-border-subtle)]">
+                        <SettingRow
+                          icon={<MousePointerClick size={17} strokeWidth={1.75} />}
+                          title="Trigger behavior"
+                          description="Hold Shift / Shift + Alt while dragging, or just press once to keep the wheel open."
+                        >
+                          <SegmentedControl
+                            value={settings.dragTriggerMode ?? "hold"}
+                            options={[
+                              ["hold", "Hold"],
+                              ["press", "Press to keep"],
+                            ]}
+                            onChange={(dragTriggerMode) => updateSettings({ dragTriggerMode })}
+                          />
+                        </SettingRow>
                         {(
                           [
                             ["convert", "Conversion wheel", "Quick format targets while dragging", ArrowLeftRight],
                             ["tools", `Tools wheel (${Object.keys(TOOLS_META).length} tools)`, "Media, PDF & subtitle editors while dragging", SlidersHorizontal],
-                            ["actions", "File actions", "Reveal, copy, paths, duplicate, SHA-256", Command],
                           ] as const
                         ).map(([slot, title, desc, SlotIcon]) => {
                           const recording = recordingSlot === slot;
@@ -1062,7 +1074,9 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                           </div>
                         )}
                         <div className="px-4 py-2.5 text-[11.5px] text-[var(--ot-ink-muted)] bg-[var(--ot-surface-low)]/50">
-                          Click Change and press a modifier (Ctrl, Alt, Shift) or modifier + key combo (e.g. Alt + Space). Hold it while dragging files in Explorer or on the Desktop.
+                          {(settings.dragTriggerMode ?? "hold") === "press"
+                            ? "Click Change and press a modifier (Ctrl, Alt, Shift) or modifier + key combo. Press it once while dragging files to open and keep the wheel visible until you drop, press the same shortcut again, or hit Esc."
+                            : "Click Change and press a modifier (Ctrl, Alt, Shift) or modifier + key combo (e.g. Alt + Space). Hold it while dragging files in Explorer or on the Desktop."}
                         </div>
                       </section>
                     </div>
@@ -1362,10 +1376,8 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             updateSettings({
                               hiddenWheelFormats: [],
                               hiddenWheelTools: [],
-                              hiddenWheelActions: [],
                               pinnedWheelFormats: [],
                               pinnedWheelTools: [],
-                              pinnedWheelActions: [],
                             })
                           }
                           className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ot-accent-text)] hover:underline"
@@ -1380,7 +1392,6 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                               [
                                 ["formats", "Convert formats"],
                                 ["tools", `Tools (${Object.keys(TOOLS_META).length})`],
-                                ["actions", "File actions"],
                               ] as const
                             ).map(([k, lbl]) => (
                               <button
@@ -1408,45 +1419,31 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                               ? Object.values(FORMAT_META)
                                   .filter((m) => m.id !== "rar")
                                   .map((m) => ({ key: m.id, label: m.displayName, mono: true }))
-                              : wheelCustomTab === "tools"
-                                ? Object.values(TOOLS_META).map((t) => ({
-                                    key: t.id,
-                                    label: t.title,
-                                    mono: false,
-                                  }))
-                                : FILE_ACTIONS.map((a) => ({
-                                    key: a.id,
-                                    label: a.label,
-                                    mono: false,
-                                  }));
+                              : Object.values(TOOLS_META).map((t) => ({
+                                  key: t.id,
+                                  label: t.title,
+                                  mono: false,
+                                }));
                           const hiddenList =
                             wheelCustomTab === "formats"
                               ? (settings.hiddenWheelFormats ?? [])
-                              : wheelCustomTab === "tools"
-                                ? (settings.hiddenWheelTools ?? [])
-                                : (settings.hiddenWheelActions ?? []);
+                              : (settings.hiddenWheelTools ?? []);
                           const pinnedList =
                             wheelCustomTab === "formats"
                               ? (settings.pinnedWheelFormats ?? [])
-                              : wheelCustomTab === "tools"
-                                ? (settings.pinnedWheelTools ?? [])
-                                : (settings.pinnedWheelActions ?? []);
+                              : (settings.pinnedWheelTools ?? []);
 
                           const patchHidden = (next: string[]) =>
                             updateSettings(
                               wheelCustomTab === "formats"
                                 ? { hiddenWheelFormats: next }
-                                : wheelCustomTab === "tools"
-                                  ? { hiddenWheelTools: next }
-                                  : { hiddenWheelActions: next },
+                                : { hiddenWheelTools: next },
                             );
                           const patchPinned = (next: string[]) =>
                             updateSettings(
                               wheelCustomTab === "formats"
                                 ? { pinnedWheelFormats: next }
-                                : wheelCustomTab === "tools"
-                                  ? { pinnedWheelTools: next }
-                                  : { pinnedWheelActions: next },
+                                : { pinnedWheelTools: next },
                             );
 
                           const labelMap = new Map<string, string>(allItems.map((it) => [it.key, it.label]));
@@ -1540,15 +1537,10 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                                                     hiddenWheelFormats: nextHidden,
                                                     pinnedWheelFormats: validPinned.filter((k) => k !== itemKey),
                                                   }
-                                                : wheelCustomTab === "tools"
-                                                  ? {
-                                                      hiddenWheelTools: nextHidden,
-                                                      pinnedWheelTools: validPinned.filter((k) => k !== itemKey),
-                                                    }
-                                                  : {
-                                                      hiddenWheelActions: nextHidden,
-                                                      pinnedWheelActions: validPinned.filter((k) => k !== itemKey),
-                                                    },
+                                                : {
+                                                    hiddenWheelTools: nextHidden,
+                                                    pinnedWheelTools: validPinned.filter((k) => k !== itemKey),
+                                                  },
                                             );
                                           } else {
                                             patchHidden(nextHidden);
@@ -2306,15 +2298,9 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                   </kbd>
                 </div>
                 <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)] flex items-center justify-between gap-3">
-                  <span className="text-[var(--ot-ink)] font-medium">26 Editors &amp; Media Tools</span>
+                  <span className="text-[var(--ot-ink)] font-medium">{Object.keys(TOOLS_META).length} Editors &amp; Media Tools</span>
                   <kbd className="px-2 py-0.5 rounded border border-[var(--ot-control-border)] bg-[var(--ot-card)] text-[11px] ot-mono text-[var(--ot-ink)]">
                     {formatDragBinding(hotkeys.tools)}
-                  </kbd>
-                </div>
-                <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)] flex items-center justify-between gap-3">
-                  <span className="text-[var(--ot-ink)] font-medium">File Actions Wheel</span>
-                  <kbd className="px-2 py-0.5 rounded border border-[var(--ot-control-border)] bg-[var(--ot-card)] text-[11px] ot-mono text-[var(--ot-ink)]">
-                    {formatDragBinding(hotkeys.actions)}
                   </kbd>
                 </div>
                 <p className="text-[11.5px] leading-relaxed pt-1">
