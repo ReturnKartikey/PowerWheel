@@ -582,3 +582,54 @@ pub fn compress_with_accel(
         on_progress,
     )
 }
+
+/// Losslessly strips the audio track from a video (`-c:v copy -an`).
+pub fn mute_video(
+    source: &Path,
+    destination: &Path,
+    ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    let duration = ffmpeg::probe_duration(ffmpeg_path, source);
+    let args = vec![
+        "-i".into(),
+        source.to_string_lossy().to_string(),
+        "-c:v".into(),
+        "copy".into(),
+        "-an".into(),
+        destination.to_string_lossy().to_string(),
+    ];
+    ffmpeg::run_streaming(ffmpeg_path, &args, "Muting video", duration, cancel, on_progress)
+}
+
+/// Rotates a video by 90, 180, or 270 degrees clockwise.
+pub fn rotate_video(
+    source: &Path,
+    degrees: i32,
+    destination: &Path,
+    ffmpeg_path: &str,
+    hw_accel: HardwareAccel,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    let filter = match degrees.rem_euclid(360) {
+        90 => "transpose=1",
+        180 => "transpose=1,transpose=1",
+        270 => "transpose=2",
+        _ => return Err("Choose 90°, 180°, or 270° rotation.".into()),
+    };
+    let out_fmt = FileFormat::detect(destination).unwrap_or(FileFormat::Mp4);
+    video_engine::ffmpeg_convert_with_accel(
+        ffmpeg_path,
+        source,
+        destination,
+        out_fmt,
+        &[filter.to_string()],
+        None,
+        None,
+        hw_accel,
+        cancel,
+        on_progress,
+    )
+}
