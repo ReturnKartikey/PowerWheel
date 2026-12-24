@@ -204,6 +204,37 @@ pub fn run_file_action(action: FileActionId, paths: &[PathBuf]) -> Result<String
             copy_text_to_clipboard(&report)?;
             Ok(report)
         }
+        FileActionId::Extract => {
+            let mut extracted = 0usize;
+            for src in paths {
+                let base = crate::paths::stripped_base_name(&crate::paths::file_name(src));
+                let parent = src.parent().unwrap_or_else(|| Path::new("."));
+                let dest = crate::paths::unique_directory(parent, &base);
+                crate::engines::archive_engine::extract_archive(src, &dest)?;
+                extracted += 1;
+            }
+            Ok(format!("Extracted {extracted} archive(s)."))
+        }
+        FileActionId::Zip => {
+            let Some(first) = paths.first() else {
+                return Err("No files selected to zip.".into());
+            };
+            let parent = first.parent().unwrap_or_else(|| Path::new("."));
+            let base = if paths.len() == 1 {
+                crate::paths::stripped_base_name(&crate::paths::file_name(first))
+            } else {
+                "archive".into()
+            };
+            let dest = crate::paths::unique_url(
+                parent,
+                &base,
+                if paths.len() == 1 { "" } else { "bundle" },
+                "zip",
+                &HashSet::new(),
+            );
+            crate::engines::archive_engine::create_zip_from_paths(paths, &dest)?;
+            Ok(format!("Created {}.", crate::paths::file_name(&dest)))
+        }
     }
 }
 
