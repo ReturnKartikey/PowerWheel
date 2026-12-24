@@ -18,6 +18,8 @@ export const DONE_TITLE_MAP: [string, string][] = [
   ["Editing", "Edited"],
   ["Bleeping", "Bleeped"],
   ["Extracting", "Extracted"],
+  ["Zipping", "Zipped"],
+  ["Shifting", "Shifted"],
   ["Changing speed", "Changed speed"],
   ["Saving frames", "Saved frames"],
 ];
@@ -40,6 +42,8 @@ export const FAIL_TITLE_MAP: [string, string][] = [
   ["Editing", "Couldn’t edit"],
   ["Bleeping", "Couldn’t bleep"],
   ["Extracting", "Couldn’t extract"],
+  ["Zipping", "Couldn’t zip"],
+  ["Shifting", "Couldn’t shift"],
   ["Changing speed", "Couldn’t change speed"],
   ["Saving frames", "Couldn’t save frames"],
 ];
