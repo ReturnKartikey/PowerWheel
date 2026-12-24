@@ -312,3 +312,30 @@ pub fn convert(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), Str
     (req.on_progress)(1.0);
     Ok(())
 }
+
+/// Shifts all subtitle cue timestamps by `offset_ms` milliseconds (clamped to `>= 0.0`)
+/// and optionally strips inline HTML/ASS styling tags.
+pub fn shift_file(
+    source: &Path,
+    format: FileFormat,
+    offset_ms: i64,
+    strip_formatting: bool,
+    destination: &Path,
+) -> Result<(), String> {
+    let text = read_text_lossy(source)?;
+    let mut cues = parse(&text, format);
+    if cues.is_empty() {
+        return Err("No valid subtitle cues were found.".into());
+    }
+    let delta = (offset_ms as f64) / 1000.0;
+    for cue in &mut cues {
+        cue.start = (cue.start + delta).max(0.0);
+        cue.end = (cue.end + delta).max(cue.start);
+        if strip_formatting {
+            cue.text = strip_tags(&cue.text);
+        }
+    }
+    let output = serialize(&cues, format);
+    fs::write(destination, output.as_bytes()).map_err(|e| format!("Failed writing subtitles: {e}"))?;
+    Ok(())
+}
