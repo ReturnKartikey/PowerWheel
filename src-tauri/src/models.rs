@@ -609,6 +609,15 @@ impl ToolID {
         if formats.is_empty() {
             return false;
         }
+        // Allow merging mixed selections containing only PDFs and images.
+        if self == Self::MergePDF
+            && formats
+                .iter()
+                .all(|f| *f == FileFormat::Pdf || f.category() == FormatCategory::Image)
+            && formats.iter().any(|f| *f == FileFormat::Pdf)
+        {
+            return true;
+        }
         let categories: HashSet<FormatCategory> = formats.iter().map(|f| f.category()).collect();
         if categories.len() != 1 {
             return false;
