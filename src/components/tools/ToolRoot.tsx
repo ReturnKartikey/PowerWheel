@@ -3,7 +3,14 @@ import { useEffect, useState } from "react";
 import { fileBaseName, TOOLS_META } from "../../types/formats";
 import type { ToolSessionPayload } from "../../types/models";
 import { useWindowMaximized, WindowTitlebar } from "../WindowTitlebar";
-import { CompressTool, MetadataEditorTool, ShiftSubtitlesTool } from "./AnyFileTools";
+import {
+  CompressTool,
+  FadeAudioTool,
+  JoinAudioTool,
+  MetadataEditorTool,
+  RotateVideoTool,
+  ShiftSubtitlesTool,
+} from "./AnyFileTools";
 import {
   AudioChannelsTool,
   AudioVisualizerTool,
@@ -141,6 +148,15 @@ export function ToolRoot({ sessionId }: { sessionId: string }) {
         return <SplitPdfTool session={session} />;
       case "shiftSubtitles":
         return <ShiftSubtitlesTool session={session} />;
+      case "muteVideo":
+        void invoke("cmd_run_mute_video", { files: session.files }).finally(handleClose);
+        return null;
+      case "rotateVideo":
+        return <RotateVideoTool session={session} />;
+      case "joinAudio":
+        return <JoinAudioTool session={session} />;
+      case "fadeAudio":
+        return <FadeAudioTool session={session} />;
     }
   };
 
