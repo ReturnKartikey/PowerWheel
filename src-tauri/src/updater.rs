@@ -450,7 +450,7 @@ pub async fn check_updates(
 
     let endpoint = format!("https://api.github.com/repos/{repo_slug}/releases?per_page=15");
     let client = match reqwest::Client::builder()
-        .user_agent("Wheel-Windows-UpdateChecker")
+        .user_agent("PowerWheel-Windows-UpdateChecker")
         .timeout(std::time::Duration::from_secs(12))
         .build()
     {
@@ -596,7 +596,7 @@ pub async fn download_and_launch_update(
     on_progress(0.03, "Connecting to GitHub release…");
 
     let client = reqwest::Client::builder()
-        .user_agent("Wheel-Windows-Updater")
+        .user_agent("PowerWheel-Windows-Updater")
         .timeout(std::time::Duration::from_secs(300))
         .build()
         .map_err(|e| format!("Failed creating HTTP client: {e}"))?;
