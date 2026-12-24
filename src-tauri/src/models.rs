@@ -412,6 +412,7 @@ pub enum ToolID {
     MergePDF,
     OrganizePDF,
     SplitPDF,
+    ShiftSubtitles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -449,6 +450,7 @@ impl ToolID {
         Self::MergePDF,
         Self::OrganizePDF,
         Self::SplitPDF,
+        Self::ShiftSubtitles,
     ];
 
     pub fn key(self) -> &'static str {
@@ -479,6 +481,7 @@ impl ToolID {
             Self::MergePDF => "mergePDF",
             Self::OrganizePDF => "organizePDF",
             Self::SplitPDF => "splitPDF",
+            Self::ShiftSubtitles => "shiftSubtitles",
         }
     }
 
@@ -510,6 +513,7 @@ impl ToolID {
             Self::MergePDF => "Merge PDFs",
             Self::OrganizePDF => "Organize PDF pages",
             Self::SplitPDF => "Split PDF",
+            Self::ShiftSubtitles => "Shift subtitles",
         }
     }
 
@@ -537,6 +541,7 @@ impl ToolID {
             Self::AnnotatePDF => "EDIT PDF",
             Self::MergePDF => "MERGE",
             Self::OrganizePDF => "ORGANIZE",
+            Self::ShiftSubtitles => "SHIFT SUBS",
         }
     }
 
@@ -565,6 +570,7 @@ impl ToolID {
             Self::AnnotatePDF => "pen-tool",
             Self::MergePDF => "files",
             Self::OrganizePDF => "layers",
+            Self::ShiftSubtitles => "clock",
         }
     }
 
@@ -585,12 +591,13 @@ impl ToolID {
             Self::AnnotatePDF | Self::MergePDF | Self::OrganizePDF | Self::SplitPDF => {
                 cat == FormatCategory::Document
             }
+            Self::ShiftSubtitles => cat == FormatCategory::Subtitle,
         }
     }
 
     pub fn arity(self) -> ToolArity {
         match self {
-            Self::Compress | Self::EditMetadata | Self::ResizeImage | Self::RotateImage | Self::CreatePDF | Self::MergePDF | Self::OrganizePDF => {
+            Self::Compress | Self::EditMetadata | Self::ResizeImage | Self::RotateImage | Self::CreatePDF | Self::MergePDF | Self::OrganizePDF | Self::ShiftSubtitles => {
                 ToolArity::Any
             }
             Self::CreateCollage | Self::JoinVideos => ToolArity::Multiple,
@@ -615,7 +622,17 @@ impl ToolID {
                 return false;
             }
         }
-        if category == FormatCategory::Video && formats.contains(&FileFormat::Gif) && self != Self::Compress && self != Self::EditMetadata {
+        if category == FormatCategory::Video
+            && formats.contains(&FileFormat::Gif)
+            && !matches!(
+                self,
+                Self::Compress
+                    | Self::EditMetadata
+                    | Self::TrimVideo
+                    | Self::CropVideo
+                    | Self::ChangeVideoSpeed
+            )
+        {
             return false;
         }
         match self.arity() {
@@ -638,6 +655,8 @@ pub enum FileActionId {
     Paths,
     Duplicate,
     Hash,
+    Extract,
+    Zip,
 }
 
 impl FileActionId {
@@ -647,6 +666,8 @@ impl FileActionId {
         Self::Paths,
         Self::Duplicate,
         Self::Hash,
+        Self::Extract,
+        Self::Zip,
     ];
 
     pub fn key(self) -> &'static str {
@@ -656,6 +677,8 @@ impl FileActionId {
             Self::Paths => "paths",
             Self::Duplicate => "duplicate",
             Self::Hash => "hash",
+            Self::Extract => "extract",
+            Self::Zip => "zip",
         }
     }
 
@@ -666,6 +689,8 @@ impl FileActionId {
             Self::Paths => "Copy Paths",
             Self::Duplicate => "Duplicate",
             Self::Hash => "SHA-256",
+            Self::Extract => "Extract",
+            Self::Zip => "Zip files",
         }
     }
 
@@ -676,6 +701,8 @@ impl FileActionId {
             Self::Paths => "link",
             Self::Duplicate => "file-plus",
             Self::Hash => "hash",
+            Self::Extract => "folder-open",
+            Self::Zip => "archive",
         }
     }
 }
