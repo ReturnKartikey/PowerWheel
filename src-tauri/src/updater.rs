@@ -244,13 +244,11 @@ pub fn write_diagnostic_report(
         settings.excluded_applications.len()
     ));
     out.push_str(&format!(
-        "Wheel Custom     : Hidden(fmt={}, tool={}, act={}) | Pinned(fmt={}, tool={}, act={})\n",
+        "Wheel Custom     : Hidden(fmt={}, tool={}) | Pinned(fmt={}, tool={})\n",
         settings.hidden_wheel_formats.len(),
         settings.hidden_wheel_tools.len(),
-        settings.hidden_wheel_actions.len(),
         settings.pinned_wheel_formats.len(),
-        settings.pinned_wheel_tools.len(),
-        settings.pinned_wheel_actions.len()
+        settings.pinned_wheel_tools.len()
     ));
     out.push_str(&format!(
         "Appearance       : {:?}, AccentSync: {}, HUD: {} ({:?}, {:?}), Wheel: {:?} ({}px, hints={}, sound={}), ReduceMotion: {}\n",
