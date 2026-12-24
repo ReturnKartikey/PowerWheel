@@ -133,7 +133,8 @@ export type ToolID =
   | "annotatePDF"
   | "mergePDF"
   | "organizePDF"
-  | "splitPDF";
+  | "splitPDF"
+  | "shiftSubtitles";
 
 export interface ToolMeta {
   id: ToolID;
@@ -171,9 +172,10 @@ export const TOOLS_META: Record<ToolID, ToolMeta> = {
   mergePDF: { id: "mergePDF", title: "Merge PDFs", progressTitle: "Merging", radialLabel: "MERGE", categories: ["document"], arity: "any" },
   organizePDF: { id: "organizePDF", title: "Organize PDF pages", progressTitle: "Organizing", radialLabel: "ORGANIZE", categories: ["document"], arity: "any" },
   splitPDF: { id: "splitPDF", title: "Split PDF", progressTitle: "Splitting", radialLabel: "SPLIT", categories: ["document"], arity: "single" },
+  shiftSubtitles: { id: "shiftSubtitles", title: "Shift subtitles", progressTitle: "Shifting subtitles", radialLabel: "SHIFT SUBS", categories: ["subtitle"], arity: "any" },
 };
 
-export type FileActionId = "reveal" | "copy" | "paths" | "duplicate" | "hash";
+export type FileActionId = "reveal" | "copy" | "paths" | "duplicate" | "hash" | "extract" | "zip";
 
 export interface FileActionMeta {
   id: FileActionId;
@@ -186,6 +188,8 @@ export const FILE_ACTIONS: FileActionMeta[] = [
   { id: "paths", label: "Copy Paths" },
   { id: "duplicate", label: "Duplicate" },
   { id: "hash", label: "SHA-256" },
+  { id: "extract", label: "Extract" },
+  { id: "zip", label: "Zip files" },
 ];
 
 export function detectFormat(filePath: string): FileFormat | null {
