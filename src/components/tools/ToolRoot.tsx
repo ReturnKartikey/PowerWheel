@@ -67,7 +67,7 @@ export function ToolRoot({ sessionId }: { sessionId: string }) {
         }`}
       >
         <WindowTitlebar
-          title="Wheel"
+          title="PowerWheel"
           isMaximized={isMaximized}
           onToggleMaximize={toggleMaximize}
           onClose={handleClose}
@@ -79,7 +79,7 @@ export function ToolRoot({ sessionId }: { sessionId: string }) {
     );
   }
 
-  const toolTitle = TOOLS_META[session.tool]?.title ?? "Wheel";
+  const toolTitle = TOOLS_META[session.tool]?.title ?? "PowerWheel";
   const subtitle =
     session.files.length === 1
       ? fileBaseName(session.files[0])
