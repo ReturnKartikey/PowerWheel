@@ -2,7 +2,7 @@ use crate::engines::{audio_engine, ffmpeg};
 use crate::models::FileFormat;
 use crate::settings::CompressionPreset;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 
@@ -396,6 +396,88 @@ pub fn compress(
         out_fmt,
         &[],
         Some(bitrate),
+        cancel,
+        on_progress,
+    )
+}
+
+/// Concatenates multiple audio files sequentially into one output audio file.
+pub fn join_audio(
+    sources: &[PathBuf],
+    destination: &Path,
+    ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    if sources.is_empty() {
+        return Err("Choose at least one audio file to join.".into());
+    }
+    let exe = ffmpeg::resolve_ffmpeg(ffmpeg_path)
+        .ok_or_else(|| "Joining audio needs FFmpeg. Install it via Settings → Formats.".to_string())?;
+    let encoders = ffmpeg::available_encoders(&exe);
+    let out_fmt = FileFormat::detect(destination).unwrap_or(FileFormat::M4a);
+
+    let mut args = Vec::new();
+    let mut filter = String::new();
+    let mut total_dur = 0.0_f64;
+
+    for (idx, path) in sources.iter().enumerate() {
+        args.push("-i".into());
+        args.push(path.to_string_lossy().to_string());
+        total_dur += ffmpeg::probe_duration(ffmpeg_path, path).unwrap_or(0.0);
+        filter.push_str(&format!("[{idx}:a]aresample=48000,aformat=channel_layouts=stereo[a{idx}];"));
+    }
+    for idx in 0..sources.len() {
+        filter.push_str(&format!("[a{idx}]"));
+    }
+    filter.push_str(&format!("concat=n={}:v=0:a=1[aout]", sources.len()));
+
+    args.extend(["-filter_complex".into(), filter, "-map".into(), "[aout]".into()]);
+    args.extend(audio_engine::codec_arguments(out_fmt, None, &encoders));
+    args.extend(audio_engine::container_arguments(out_fmt));
+    args.push(destination.to_string_lossy().to_string());
+
+    ffmpeg::run_streaming(
+        ffmpeg_path,
+        &args,
+        "Joining audio",
+        if total_dur > 0.0 { Some(total_dur) } else { None },
+        cancel,
+        on_progress,
+    )
+}
+
+/// Applies smooth audio fade-in and/or fade-out (seconds).
+#[allow(clippy::too_many_arguments)]
+pub fn fade_audio(
+    source: &Path,
+    fade_in_sec: f64,
+    fade_out_sec: f64,
+    duration: f64,
+    destination: &Path,
+    target: FileFormat,
+    ffmpeg_path: &str,
+    cancel: &AtomicBool,
+    on_progress: &dyn Fn(f64),
+) -> Result<(), String> {
+    let mut filters = Vec::new();
+    if fade_in_sec.is_finite() && fade_in_sec > 0.0 {
+        filters.push(format!("afade=t=in:st=0:d={fade_in_sec:.2}"));
+    }
+    if fade_out_sec.is_finite() && fade_out_sec > 0.0 && duration > fade_out_sec {
+        let start = (duration - fade_out_sec).max(0.0);
+        filters.push(format!("afade=t=out:st={start:.2}:d={fade_out_sec:.2}"));
+    }
+    if filters.is_empty() {
+        return Err("Set a fade-in or fade-out duration greater than zero.".into());
+    }
+    audio_engine::ffmpeg_convert(
+        ffmpeg_path,
+        source,
+        destination,
+        target,
+        &filters,
+        None,
         cancel,
         on_progress,
     )
