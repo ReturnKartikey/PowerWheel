@@ -7,7 +7,7 @@ pub fn codec_arguments(target: FileFormat, bitrate: Option<u32>, encoders: &std:
     let br = bitrate.unwrap_or(192_000).to_string();
     match target {
         FileFormat::Mp3 => vec!["-c:a".into(), "libmp3lame".into(), "-b:a".into(), br],
-        FileFormat::M4a => vec!["-c:a".into(), "aac".into(), "-b:a".into(), br, "-movflags".into(), "+faststart".into()],
+        FileFormat::M4a | FileFormat::M4r => vec!["-c:a".into(), "aac".into(), "-b:a".into(), br, "-movflags".into(), "+faststart".into()],
         FileFormat::Aac => vec!["-c:a".into(), "aac".into(), "-b:a".into(), br],
         FileFormat::Wav => vec!["-c:a".into(), "pcm_s16le".into()],
         FileFormat::Aiff => vec!["-c:a".into(), "pcm_s16be".into()],
@@ -27,7 +27,7 @@ pub fn codec_arguments(target: FileFormat, bitrate: Option<u32>, encoders: &std:
 
 pub fn container_arguments(target: FileFormat) -> Vec<String> {
     match target {
-        FileFormat::M4a => vec!["-f".into(), "ipod".into()],
+        FileFormat::M4a | FileFormat::M4r => vec!["-f".into(), "ipod".into()],
         FileFormat::Aac => vec!["-f".into(), "adts".into()],
         FileFormat::Ogg => vec!["-f".into(), "ogg".into()],
         FileFormat::Opus => vec!["-f".into(), "opus".into()],
