@@ -669,6 +669,16 @@ fn compute_wheel_items(
         return (ordered, "No tools enabled for this selection".into(), empty_detail);
     }
 
+    let has_pdf = formats.iter().any(|f| *f == FileFormat::Pdf);
+    let has_image = formats
+        .iter()
+        .any(|f| f.category() == crate::models::FormatCategory::Image);
+    let only_images_and_pdfs = has_pdf
+        && has_image
+        && formats
+            .iter()
+            .all(|f| *f == FileFormat::Pdf || f.category() == crate::models::FormatCategory::Image);
+
     let mut items = Vec::new();
     if all_archives && !cfg.hidden_wheel_actions.iter().any(|h| h == FileActionId::Extract.key()) {
         items.push(RadialItem::from_file_action(FileActionId::Extract));
@@ -679,6 +689,10 @@ fn compute_wheel_items(
                 items.push(RadialItem::from_tool(t));
             }
         }
+    } else if only_images_and_pdfs
+        && !cfg.hidden_wheel_tools.iter().any(|h| h == ToolID::MergePDF.key())
+    {
+        items.push(RadialItem::from_tool(ToolID::MergePDF));
     }
     for target in ConversionMatrix::common_targets(&formats) {
         if !cfg.hidden_wheel_formats.iter().any(|h| h == target.key()) {
