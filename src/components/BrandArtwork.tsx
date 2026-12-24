@@ -9,7 +9,7 @@ export function BrandLogo({ size = 40, className = "" }: { size?: number; classN
       height={size}
       fill="none"
       className={className}
-      aria-label="Wheel icon"
+      aria-label="PowerWheel icon"
     >
       <rect x="24" y="24" width="464" height="464" rx="104" fill="#FFFFFF" stroke="#D6D3CB" strokeWidth="6" />
       <path d="M 256 108 A 148 148 0 0 1 404 256 L 292 256 A 36 36 0 0 0 256 220 Z" fill="#FF5E1A" />
