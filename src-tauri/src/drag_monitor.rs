@@ -457,6 +457,58 @@ impl WheelController {
                             }),
                         );
                     }
+                    FileActionId::Extract => {
+                        let cfg = read_or_recover(&self.settings).clone();
+                        for src in paths {
+                            let base = crate::paths::stripped_base_name(&file_name(&src));
+                            let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
+                            let dest_dir = crate::paths::unique_directory(&out_dir, &base);
+                            let detail = file_name(&src);
+                            self.runner.enqueue(
+                                "Extracting",
+                                &detail,
+                                "folder-open",
+                                Box::new(move |_, on_prog| {
+                                    let out = crate::engines::archive_engine::extract_archive(&src, &dest_dir)?;
+                                    on_prog(1.0);
+                                    Ok(vec![out])
+                                }),
+                            );
+                        }
+                    }
+                    FileActionId::Zip => {
+                        let cfg = read_or_recover(&self.settings).clone();
+                        if let Some(first) = paths.first() {
+                            let out_dir = cfg.output_location.resolve_dir(first, &cfg.custom_output_dir);
+                            let base = if paths.len() == 1 {
+                                crate::paths::stripped_base_name(&file_name(first))
+                            } else {
+                                "archive".into()
+                            };
+                            let dest = crate::paths::unique_url(
+                                &out_dir,
+                                &base,
+                                if paths.len() == 1 { "" } else { "bundle" },
+                                "zip",
+                                &std::collections::HashSet::new(),
+                            );
+                            let detail = if paths.len() == 1 {
+                                file_name(first)
+                            } else {
+                                format!("{} items", paths.len())
+                            };
+                            self.runner.enqueue(
+                                "Zipping",
+                                &detail,
+                                "archive",
+                                Box::new(move |_, on_prog| {
+                                    let out = crate::engines::archive_engine::create_zip_from_paths(&paths, &dest)?;
+                                    on_prog(1.0);
+                                    Ok(vec![out])
+                                }),
+                            );
+                        }
+                    }
                     _ => {
                         let _ = file_actions::run_file_action(fa, &paths);
                     }
@@ -566,10 +618,18 @@ fn compute_wheel_items(
         format!("{count} files")
     };
 
+    let all_archives = count > 0
+        && files.iter().all(|p| {
+            FileFormat::detect(std::path::Path::new(p))
+                .map(|f| f.category() == crate::models::FormatCategory::Archive)
+                .unwrap_or(false)
+        });
+
     if actions_mode {
         let items: Vec<RadialItem> = FileActionId::ALL
             .iter()
             .copied()
+            .filter(|a| *a != FileActionId::Extract || all_archives)
             .filter(|a| !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()))
             .map(RadialItem::from_file_action)
             .collect();
@@ -582,11 +642,21 @@ fn compute_wheel_items(
         .filter_map(|p| FileFormat::detect(std::path::Path::new(p)))
         .collect();
     if formats.len() != count {
-        return (
-            Vec::new(),
-            "Selection includes unsupported files".into(),
-            empty_detail,
-        );
+        // Fallback so unsupported/arbitrary files still get Zip + File Actions instead of a dead wheel.
+        let fallback_items: Vec<RadialItem> = [
+            FileActionId::Zip,
+            FileActionId::Reveal,
+            FileActionId::Copy,
+            FileActionId::Paths,
+            FileActionId::Duplicate,
+            FileActionId::Hash,
+        ]
+        .into_iter()
+        .filter(|a| !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()))
+        .map(RadialItem::from_file_action)
+        .collect();
+        let ordered = apply_wheel_order(fallback_items, &cfg.pinned_wheel_actions, item_pin_key);
+        return (ordered, "No actions enabled".into(), empty_detail);
     }
 
     if advanced {
@@ -600,6 +670,9 @@ fn compute_wheel_items(
     }
 
     let mut items = Vec::new();
+    if all_archives && !cfg.hidden_wheel_actions.iter().any(|h| h == FileActionId::Extract.key()) {
+        items.push(RadialItem::from_file_action(FileActionId::Extract));
+    }
     if formats.iter().all(|f| *f == FileFormat::Pdf) {
         for t in [ToolID::AnnotatePDF, ToolID::MergePDF, ToolID::OrganizePDF, ToolID::SplitPDF] {
             if t.applies_to(&formats) && !cfg.hidden_wheel_tools.iter().any(|h| h == t.key()) {
@@ -610,6 +683,14 @@ fn compute_wheel_items(
     for target in ConversionMatrix::common_targets(&formats) {
         if !cfg.hidden_wheel_formats.iter().any(|h| h == target.key()) {
             items.push(RadialItem::from_format(target));
+        }
+    }
+    if items.is_empty() {
+        // Mixed/no-shared-target selections still get Zip + File Actions.
+        for a in [FileActionId::Zip, FileActionId::Reveal, FileActionId::Copy, FileActionId::Paths] {
+            if !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()) {
+                items.push(RadialItem::from_file_action(a));
+            }
         }
     }
     let mut combined_pins = Vec::with_capacity(cfg.pinned_wheel_tools.len() + cfg.pinned_wheel_formats.len());
