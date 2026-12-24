@@ -602,7 +602,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
       }`}
     >
       <WindowTitlebar
-        title="Wheel Settings"
+        title="PowerWheel Settings"
         isMaximized={isMaximized}
         onToggleMaximize={toggleMaximize}
         center={
@@ -716,7 +716,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
               className="flex items-center gap-2.5 px-3 py-2 rounded-[7px] text-[12.5px] font-medium text-[var(--ot-ink-muted)] ot-row-hover hover:text-[var(--ot-ink)] text-left ot-btn"
             >
               <Sparkles size={14} strokeWidth={1.85} />
-              <span>Welcome to Wheel</span>
+              <span>Welcome to PowerWheel</span>
             </button>
             <button
               type="button"
@@ -1019,7 +1019,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         {(
                           [
                             ["convert", "Conversion wheel", "Quick format targets while dragging", ArrowLeftRight],
-                            ["tools", "Tools wheel (26 editors)", "Media & PDF editors while dragging", SlidersHorizontal],
+                            ["tools", `Tools wheel (${Object.keys(TOOLS_META).length} tools)`, "Media, PDF & subtitle editors while dragging", SlidersHorizontal],
                             ["actions", "File actions", "Reveal, copy, paths, duplicate, SHA-256", Command],
                           ] as const
                         ).map(([slot, title, desc, SlotIcon]) => {
@@ -1379,7 +1379,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                             {(
                               [
                                 ["formats", "Convert formats"],
-                                ["tools", "Tools (26)"],
+                                ["tools", `Tools (${Object.keys(TOOLS_META).length})`],
                                 ["actions", "File actions"],
                               ] as const
                             ).map(([k, lbl]) => (
@@ -2196,7 +2196,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                         <SettingRow
                           icon={<Scale size={17} strokeWidth={1.75} />}
                           title="Open-source license"
-                          description="GNU GPL-3.0-only · Wheel for Windows. Includes FFmpeg & Mozilla PDF.js notices."
+                          description="GNU GPL-3.0-only · PowerWheel for Windows. Includes FFmpeg & Mozilla PDF.js notices."
                         >
                           <button
                             type="button"
@@ -2261,7 +2261,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                 <div>
                   <h2 id="modal-title" className="text-[16px] font-semibold leading-tight">
                     {activeModal === "welcome"
-                      ? "Welcome to Wheel"
+                      ? "Welcome to PowerWheel"
                       : activeModal === "privacy"
                         ? "Privacy Policy"
                         : activeModal === "licenses"
@@ -2333,7 +2333,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                 <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)]">
                   <div className="font-medium text-[var(--ot-ink)]">Zero Telemetry or Tracking</div>
                   <div>
-                    Wheel collects no analytics, usage metrics, crash uploads, or personal identifiers. Settings live strictly in <span className="ot-mono text-[var(--ot-ink)]">%APPDATA%\Wheel</span>.
+                    PowerWheel collects no analytics, usage metrics, crash uploads, or personal identifiers. Settings live strictly in <span className="ot-mono text-[var(--ot-ink)]">%APPDATA%\Wheel</span>.
                   </div>
                 </div>
                 <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)]">
@@ -2346,7 +2346,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
             ) : activeModal === "licenses" ? (
               <div className="flex flex-col gap-2 text-[12px] text-[var(--ot-ink-muted)] leading-relaxed">
                 <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)]">
-                  <div className="font-medium text-[var(--ot-ink)]">Wheel for Windows</div>
+                  <div className="font-medium text-[var(--ot-ink)]">PowerWheel for Windows</div>
                   <div>Released under the GNU General Public License v3.0 only (GPL-3.0-only).</div>
                 </div>
                 <div className="p-3 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)]">
@@ -2404,7 +2404,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                   </div>
                 ) : (
                   <div className="p-3.5 rounded-[7px] border border-[var(--ot-border-subtle)] bg-[var(--ot-surface-low)] space-y-2 max-h-[300px] overflow-y-auto text-[12px]">
-                    <div className="font-semibold text-[var(--ot-ink)]">Wheel v{installedVersion} — Release Notes</div>
+                    <div className="font-semibold text-[var(--ot-ink)]">PowerWheel v{installedVersion} — Release Notes</div>
                     <ul className="list-disc pl-4 space-y-1">
                       <li>Windows Explorer right-click menu and recursive folder drag-and-drop (up to 5,000 files).</li>
                       <li>Liquid Glass radial wheel optimization with custom hover sound toggle.</li>
@@ -2481,7 +2481,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                     onChange={(e) => setFbIncludeMeta(e.target.checked)}
                     className="w-4 h-4 accent-[var(--ot-accent)] rounded"
                   />
-                  <span>Include debug info (Wheel v{installedVersion}, PC specs, FFmpeg &amp; recent logs)</span>
+                  <span>Include debug info (PowerWheel v{installedVersion}, PC specs, FFmpeg &amp; recent logs)</span>
                 </label>
               </div>
             ) : (
@@ -2513,7 +2513,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                     disabled={!fbMessage.trim() && !fbSubject.trim()}
                     onClick={() => {
                       const tag = fbCategory === "bug" ? "[Bug]" : fbCategory === "suggestion" ? "[Feedback]" : "[Question]";
-                      const subj = `${tag} ${fbSubject.trim() || "Wheel Feedback"}`;
+                      const subj = `${tag} ${fbSubject.trim() || "PowerWheel Feedback"}`;
                       const debugBlock = debugInfoText.trim() || `Wheel v${installedVersion} · Windows x64`;
                       const meta = fbIncludeMeta ? `\n\n---\n${debugBlock}` : "";
                       const fullBody = `${fbMessage.trim()}${meta}`;
@@ -2531,7 +2531,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                     disabled={!fbMessage.trim() && !fbSubject.trim()}
                     onClick={() => {
                       const tag = fbCategory === "bug" ? "[Bug]" : fbCategory === "suggestion" ? "[Feedback]" : "[Question]";
-                      const subj = encodeURIComponent(`${tag} ${fbSubject.trim() || "Wheel Feedback"}`);
+                      const subj = encodeURIComponent(`${tag} ${fbSubject.trim() || "PowerWheel Feedback"}`);
                       const debugBlock = (debugInfoText.trim() || `Wheel v${installedVersion} · Windows x64`).slice(0, 1200);
                       const meta = fbIncludeMeta ? `\n\n---\n${debugBlock}` : "";
                       const body = encodeURIComponent(`${fbMessage.trim()}${meta}`);
@@ -2548,7 +2548,7 @@ export function SettingsWindow({ initialTab = "general" }: { initialTab?: Settin
                     disabled={!fbMessage.trim() && !fbSubject.trim()}
                     onClick={() => {
                       const label = fbCategory === "bug" ? "bug" : fbCategory === "suggestion" ? "enhancement" : "question";
-                      const title = encodeURIComponent(fbSubject.trim() || "Wheel Feedback");
+                      const title = encodeURIComponent(fbSubject.trim() || "PowerWheel Feedback");
                       const debugBlock = debugInfoText.trim() || `Wheel v${installedVersion} · Windows x64`;
                       const meta = fbIncludeMeta ? `\n\n---\n\`\`\`\n${debugBlock}\n\`\`\`` : "";
                       const body = encodeURIComponent(`${fbMessage.trim()}${meta}`);
