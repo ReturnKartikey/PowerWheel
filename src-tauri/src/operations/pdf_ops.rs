@@ -229,12 +229,34 @@ pub fn inspect_pdf_with_thumbnails(path: &Path, max_px: u32) -> Result<(Vec<i32>
 }
 
 pub fn merge_pdfs(sources: &[PathBuf], destination: &Path) -> Result<(), String> {
+    merge_pdfs_and_images(sources, "", destination)
+}
+
+/// Merges any sequence of PDFs and images (converting each image to a single PDF page)
+/// into one output PDF in the exact order given.
+pub fn merge_pdfs_and_images(
+    sources: &[PathBuf],
+    ffmpeg_path: &str,
+    destination: &Path,
+) -> Result<(), String> {
     if sources.is_empty() {
-        return Err("Choose at least one PDF to merge.".into());
+        return Err("Choose at least one PDF or image to merge.".into());
     }
     let mut docs = Vec::with_capacity(sources.len());
     for p in sources {
-        docs.push(load_lopdf(p)?);
+        let fmt = crate::models::FileFormat::detect(p);
+        if fmt == Some(crate::models::FileFormat::Pdf) {
+            docs.push(load_lopdf(p)?);
+        } else if fmt.map(|f| f.category()) == Some(crate::models::FormatCategory::Image) {
+            let img = image_engine::load_image(p, None, ffmpeg_path)?;
+            let tmp = std::env::temp_dir().join(format!("wheel-img-pdf-{}.pdf", uuid::Uuid::new_v4()));
+            let write_res = image_engine::write_images_pdf(&[img], None, 0.0, &tmp, &|_| {});
+            let loaded = write_res.and_then(|_| load_lopdf(&tmp));
+            let _ = fs::remove_file(&tmp);
+            docs.push(loaded?);
+        } else {
+            return Err(format!("Unsupported file for PDF merge: {}", file_name(p)));
+        }
     }
     merge_lopdf_docs(docs, destination)
 }
