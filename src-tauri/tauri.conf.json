@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "settings",
-        "title": "Wheel Settings",
+        "title": "PowerWheel Settings",
         "url": "/?window=settings",
         "width": 1040,
         "height": 740,
