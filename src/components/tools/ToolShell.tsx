@@ -25,6 +25,22 @@ export function closeToolSession(sessionId: string): void {
   void invoke("cmd_close_tool_window", { sessionId });
 }
 
+function useToolShortcuts(onCancel: () => void, onApply: () => void, canSubmit: boolean) {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onCancel();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && canSubmit) {
+        e.preventDefault();
+        onApply();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onCancel, onApply, canSubmit]);
+}
+
 interface ToolShellProps {
   title: string;
   subtitle?: string;
@@ -56,6 +72,7 @@ export function ToolShell({
   sidebar,
   children,
 }: ToolShellProps) {
+  useToolShortcuts(onCancel, onApply, !busy && canApply);
   return (
     <div className="h-full w-full flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-[var(--ot-bg)] text-[var(--ot-ink)] ot-panel-enter">
       {/* Main Interactive Stage */}
@@ -166,6 +183,7 @@ export function FormShell({
   footerLeft,
   children,
 }: FormShellProps) {
+  useToolShortcuts(onCancel, onApply, !busy && canApply);
   return (
     <form
       className="h-full w-full flex-1 min-h-0 flex flex-col bg-[var(--ot-bg)] text-[var(--ot-ink)] ot-panel-enter"
