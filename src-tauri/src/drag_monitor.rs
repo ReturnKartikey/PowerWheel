@@ -92,7 +92,6 @@ struct WheelState {
     visible: bool,
     interactive: bool,
     advanced: bool,
-    actions_mode: bool,
     present_gen: u64,
     files: Vec<String>,
     items: Vec<RadialItem>,
@@ -118,7 +117,6 @@ impl WheelController {
                 visible: false,
                 interactive: false,
                 advanced: false,
-                actions_mode: false,
                 present_gen: 0,
                 files: vec![],
                 items: vec![],
@@ -150,7 +148,6 @@ impl WheelController {
             visible: s.visible,
             interactive: s.interactive,
             advanced: s.advanced,
-            actions_mode: s.actions_mode,
             files: s.files.clone(),
             items: s.items.clone(),
             highlighted: s.highlighted,
@@ -185,13 +182,13 @@ impl WheelController {
         s.visible && s.interactive && s.presented_at.elapsed() >= Duration::from_millis(450)
     }
 
-    pub fn present_drag(&self, files: Vec<String>, phys_x: i32, phys_y: i32, advanced: bool, actions_mode: bool) {
-        self.present_internal_physical(files, phys_x, phys_y, advanced, actions_mode, false);
+    pub fn present_drag(&self, files: Vec<String>, phys_x: i32, phys_y: i32, advanced: bool) {
+        self.present_internal_physical(files, phys_x, phys_y, advanced, false);
     }
 
-    pub fn present_picker(&self, files: Vec<String>, advanced: bool, actions_mode: bool) {
+    pub fn present_picker(&self, files: Vec<String>, advanced: bool) {
         let (px, py) = cursor_physical_pos(&self.app);
-        self.present_internal_physical(files, px, py, advanced, actions_mode, true);
+        self.present_internal_physical(files, px, py, advanced, true);
     }
 
     fn present_internal_physical(
@@ -200,21 +197,19 @@ impl WheelController {
         phys_x: i32,
         phys_y: i32,
         advanced: bool,
-        actions_mode: bool,
         interactive: bool,
     ) {
         let cfg = read_or_recover(&self.settings).clone();
         let wheel_size = cfg.wheel_size.clamp(280, 560) as f64;
         let (wx, wy, scale) = clamp_wheel_origin_physical(&self.app, phys_x, phys_y, wheel_size);
         // Compute radial items outside the mutex so format detection never blocks hover/emit callers.
-        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, actions_mode, &cfg);
+        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, &cfg);
         let empty = {
             let mut s = lock_or_recover(&self.state);
             s.present_gen = s.present_gen.wrapping_add(1);
             s.visible = true;
             s.interactive = interactive;
             s.advanced = advanced;
-            s.actions_mode = actions_mode;
             s.files = files;
             s.highlighted = None;
             s.window_phys_x = wx;
@@ -262,25 +257,24 @@ impl WheelController {
         }
     }
 
-    pub fn update_modes(&self, advanced: bool, actions_mode: bool) {
+    pub fn update_modes(&self, advanced: bool) {
         let cfg = read_or_recover(&self.settings).clone();
         let files_opt = {
             let s = lock_or_recover(&self.state);
-            if !s.visible || s.interactive || (s.advanced == advanced && s.actions_mode == actions_mode) {
+            if !s.visible || s.interactive || s.advanced == advanced {
                 None
             } else {
                 Some(s.files.clone())
             }
         };
         let Some(files) = files_opt else { return };
-        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, actions_mode, &cfg);
+        let (items, empty_message, empty_detail) = compute_wheel_items(&files, advanced, &cfg);
         let (changed, should_hide) = {
             let mut s = lock_or_recover(&self.state);
             if !s.visible || s.interactive || s.files != files {
                 (false, false)
             } else {
                 s.advanced = advanced;
-                s.actions_mode = actions_mode;
                 s.highlighted = None;
                 s.items = items;
                 s.empty_message = empty_message;
@@ -318,11 +312,11 @@ impl WheelController {
             if !s.visible || s.files == clean {
                 None
             } else {
-                Some((s.advanced, s.actions_mode))
+                Some(s.advanced)
             }
         };
-        let Some((advanced, actions_mode)) = mode_opt else { return };
-        let (items, empty_message, empty_detail) = compute_wheel_items(&clean, advanced, actions_mode, &cfg);
+        let Some(advanced) = mode_opt else { return };
+        let (items, empty_message, empty_detail) = compute_wheel_items(&clean, advanced, &cfg);
         let changed = {
             let mut s = lock_or_recover(&self.state);
             if !s.visible || s.files == clean {
@@ -426,7 +420,47 @@ impl WheelController {
                 self.runner.convert_files(files, target);
             }
             RadialAction::Tool { tool } => {
-                crate::open_tool_window(&self.app, tool, files);
+                if tool == ToolID::MuteVideo {
+                    let cfg = read_or_recover(&self.settings).clone();
+                    for raw in files {
+                        let src = PathBuf::from(&raw);
+                        let ext = src
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .filter(|e| !e.is_empty())
+                            .unwrap_or("mp4");
+                        let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
+                        let base = crate::paths::stripped_base_name(&file_name(&src));
+                        let dest = crate::paths::unique_url(
+                            &out_dir,
+                            &base,
+                            "muted",
+                            ext,
+                            &std::collections::HashSet::new(),
+                        );
+                        let detail = file_name(&src);
+                        let ff = cfg.ffmpeg_path.clone();
+                        self.runner.enqueue(
+                            "Muting",
+                            &detail,
+                            "volume-x",
+                            Box::new(move |cancel, on_prog| {
+                                let staged = crate::paths::StagedOutput::new(&dest)?;
+                                crate::operations::video_ops::mute_video(
+                                    &src,
+                                    &staged.stage_path,
+                                    &ff,
+                                    cancel,
+                                    on_prog,
+                                )?;
+                                on_prog(1.0);
+                                Ok(vec![staged.publish()?])
+                            }),
+                        );
+                    }
+                } else {
+                    crate::open_tool_window(&self.app, tool, files);
+                }
             }
             RadialAction::FileAction { action: fa } => {
                 let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
@@ -509,6 +543,48 @@ impl WheelController {
                             );
                         }
                     }
+                    FileActionId::SevenZ | FileActionId::TarGz => {
+                        let cfg = read_or_recover(&self.settings).clone();
+                        let (ext, label) = if fa == FileActionId::SevenZ {
+                            ("7z", "7Z")
+                        } else {
+                            ("tar.gz", "TAR.GZ")
+                        };
+                        if let Some(first) = paths.first() {
+                            let out_dir = cfg.output_location.resolve_dir(first, &cfg.custom_output_dir);
+                            let base = if paths.len() == 1 {
+                                crate::paths::stripped_base_name(&file_name(first))
+                            } else {
+                                "archive".into()
+                            };
+                            let dest = crate::paths::unique_url(
+                                &out_dir,
+                                &base,
+                                if paths.len() == 1 { "" } else { "bundle" },
+                                ext,
+                                &std::collections::HashSet::new(),
+                            );
+                            let detail = if paths.len() == 1 {
+                                file_name(first)
+                            } else {
+                                format!("{} items", paths.len())
+                            };
+                            self.runner.enqueue(
+                                &format!("Creating {label}"),
+                                &detail,
+                                "archive",
+                                Box::new(move |_, on_prog| {
+                                    let out = if fa == FileActionId::SevenZ {
+                                        crate::engines::archive_engine::create_sevenz_from_paths(&paths, &dest)?
+                                    } else {
+                                        crate::engines::archive_engine::create_targz_from_paths(&paths, &dest)?
+                                    };
+                                    on_prog(1.0);
+                                    Ok(vec![out])
+                                }),
+                            );
+                        }
+                    }
                     _ => {
                         let _ = file_actions::run_file_action(fa, &paths);
                     }
@@ -574,8 +650,6 @@ fn apply_hover_delta(s: &mut WheelState, dx: f64, dy: f64) -> (bool, Option<Stri
 fn default_hub_title(s: &WheelState) -> String {
     if s.items.len() == 1 {
         s.items[0].label.clone()
-    } else if s.actions_mode {
-        "ACTIONS".into()
     } else if s.advanced {
         "TOOLS".into()
     } else {
@@ -594,14 +668,11 @@ fn item_pin_key(item: &RadialItem) -> &str {
 fn compute_wheel_items(
     files: &[String],
     advanced: bool,
-    actions_mode: bool,
     cfg: &AppSettings,
 ) -> (Vec<RadialItem>, String, String) {
     let count = files.len();
     if count == 0 {
-        let empty_msg = if actions_mode {
-            "Drop here for actions"
-        } else if advanced {
+        let empty_msg = if advanced {
             "Drop here for tools"
         } else {
             "Drop here to convert"
@@ -625,38 +696,21 @@ fn compute_wheel_items(
                 .unwrap_or(false)
         });
 
-    if actions_mode {
-        let items: Vec<RadialItem> = FileActionId::ALL
-            .iter()
-            .copied()
-            .filter(|a| *a != FileActionId::Extract || all_archives)
-            .filter(|a| !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()))
-            .map(RadialItem::from_file_action)
-            .collect();
-        let ordered = apply_wheel_order(items, &cfg.pinned_wheel_actions, item_pin_key);
-        return (ordered, "No file actions enabled".into(), empty_detail);
-    }
-
     let formats: Vec<FileFormat> = files
         .iter()
         .filter_map(|p| FileFormat::detect(std::path::Path::new(p)))
         .collect();
     if formats.len() != count {
-        // Fallback so unsupported/arbitrary files still get Zip + File Actions instead of a dead wheel.
+        // Fallback so unsupported/arbitrary files still get archive creation options.
         let fallback_items: Vec<RadialItem> = [
             FileActionId::Zip,
-            FileActionId::Reveal,
-            FileActionId::Copy,
-            FileActionId::Paths,
-            FileActionId::Duplicate,
-            FileActionId::Hash,
+            FileActionId::SevenZ,
+            FileActionId::TarGz,
         ]
         .into_iter()
-        .filter(|a| !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()))
         .map(RadialItem::from_file_action)
         .collect();
-        let ordered = apply_wheel_order(fallback_items, &cfg.pinned_wheel_actions, item_pin_key);
-        return (ordered, "No actions enabled".into(), empty_detail);
+        return (fallback_items, "No conversions available".into(), empty_detail);
     }
 
     if advanced {
@@ -680,7 +734,7 @@ fn compute_wheel_items(
             .all(|f| *f == FileFormat::Pdf || f.category() == crate::models::FormatCategory::Image);
 
     let mut items = Vec::new();
-    if all_archives && !cfg.hidden_wheel_actions.iter().any(|h| h == FileActionId::Extract.key()) {
+    if all_archives {
         items.push(RadialItem::from_file_action(FileActionId::Extract));
     }
     if formats.iter().all(|f| *f == FileFormat::Pdf) {
@@ -700,11 +754,9 @@ fn compute_wheel_items(
         }
     }
     if items.is_empty() {
-        // Mixed/no-shared-target selections still get Zip + File Actions.
-        for a in [FileActionId::Zip, FileActionId::Reveal, FileActionId::Copy, FileActionId::Paths] {
-            if !cfg.hidden_wheel_actions.iter().any(|h| h == a.key()) {
-                items.push(RadialItem::from_file_action(a));
-            }
+        // Mixed/no-shared-target selections still get archive creation options.
+        for a in [FileActionId::Zip, FileActionId::SevenZ, FileActionId::TarGz] {
+            items.push(RadialItem::from_file_action(a));
         }
     }
     let mut combined_pins = Vec::with_capacity(cfg.pinned_wheel_tools.len() + cfg.pinned_wheel_formats.len());
@@ -883,10 +935,14 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
         let mut cached_files: Option<Vec<String>> = None;
         let mut lookup_in_flight = false;
         let mut lookup_gen: u64 = 0;
+        let mut prev_trigger_down = false;
+        let mut latched_mode: Option<bool> = None;
+        let mut pending_press_mode: Option<bool> = None;
 
         // Cached settings snapshots refreshed via non-blocking try_read so settings writes
         // can never stall the drag monitor polling loop.
         let mut cached_enabled = read_or_recover(&settings).enable_drag_wheels;
+        let mut cached_trigger_mode = read_or_recover(&settings).drag_trigger_mode;
         let mut cached_hotkeys = read_or_recover(&settings).drag_hotkeys.clone();
         let mut cached_excluded = read_or_recover(&settings).excluded_applications.clone();
 
@@ -911,6 +967,7 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
 
             if let Ok(cfg) = settings.try_read() {
                 cached_enabled = cfg.enable_drag_wheels;
+                cached_trigger_mode = cfg.drag_trigger_mode;
                 cached_hotkeys = cfg.drag_hotkeys.clone();
                 cached_excluded = cfg.excluded_applications.clone();
             }
@@ -933,6 +990,9 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                     handled = false;
                     cached_files = None;
                     lookup_in_flight = false;
+                    prev_trigger_down = false;
+                    latched_mode = None;
+                    pending_press_mode = None;
                     lookup_gen = lookup_gen.wrapping_add(1);
                     if wheel.is_visible() && !wheel.is_interactive() {
                         let wheel_clone = wheel.clone();
@@ -951,6 +1011,9 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 handled = false;
                 cached_files = None;
                 lookup_in_flight = false;
+                prev_trigger_down = false;
+                latched_mode = None;
+                pending_press_mode = None;
                 lookup_gen = lookup_gen.wrapping_add(1);
                 press_time = Instant::now();
                 unsafe {
@@ -1008,8 +1071,10 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
 
             if held(VK_ESCAPE.0 as i32) {
                 handled = true;
+                pending_press_mode = None;
                 if wheel.is_visible() && !wheel.is_interactive() {
                     wheel.hide();
+                    latched_mode = None;
                 }
                 continue;
             }
@@ -1041,23 +1106,21 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 Some(exact_bonus + b.specificity())
             };
 
-            let mut matched_mode: Option<(bool, bool)> = None; // (advanced_mode, actions_mode)
+            let mut matched_mode: Option<bool> = None; // false = convert, true = tools
             let mut best_score: u8 = 0;
-            for (binding, adv, act) in [
-                (&hotkeys.convert, false, false),
-                (&hotkeys.tools, true, false),
-                (&hotkeys.actions, false, true),
+            for (binding, adv) in [
+                (&hotkeys.convert, false),
+                (&hotkeys.tools, true),
             ] {
                 if let Some(sc) = score_binding(binding) {
                     if sc > best_score {
                         best_score = sc;
-                        matched_mode = Some((adv, act));
+                        matched_mode = Some(adv);
                     }
                 }
             }
 
-            let actions_mode = matched_mode.map(|(_, a)| a).unwrap_or(false);
-            let advanced_mode = matched_mode.map(|(t, _)| t).unwrap_or(false);
+            let advanced_mode = matched_mode.unwrap_or(false);
             let any_trigger = matched_mode.is_some();
 
             let mut cur = POINT::default();
@@ -1067,16 +1130,49 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
             let dist = (((cur.x - press_origin.x).pow(2) + (cur.y - press_origin.y).pow(2)) as f64).sqrt();
 
             if wheel.is_visible() && !wheel.is_interactive() {
-                if !any_trigger {
-                    wheel.hide();
-                    continue;
+                let was_down = prev_trigger_down;
+                prev_trigger_down = any_trigger;
+                match cached_trigger_mode {
+                    crate::settings::DragTriggerMode::Hold => {
+                        if !any_trigger {
+                            wheel.hide();
+                            latched_mode = None;
+                            continue;
+                        }
+                        latched_mode = matched_mode;
+                        wheel.update_modes(advanced_mode);
+                        wheel.update_hover_screen_physical(cur.x, cur.y);
+                    }
+                    crate::settings::DragTriggerMode::Press => {
+                        if any_trigger {
+                            if !was_down && matched_mode == latched_mode {
+                                // Fresh press of the active mode toggles the wheel closed.
+                                wheel.hide();
+                                latched_mode = None;
+                                continue;
+                            }
+                            if matched_mode != latched_mode {
+                                latched_mode = matched_mode;
+                                wheel.update_modes(advanced_mode);
+                            }
+                        }
+                        wheel.update_hover_screen_physical(cur.x, cur.y);
+                    }
                 }
-                wheel.update_modes(advanced_mode, actions_mode);
-                wheel.update_hover_screen_physical(cur.x, cur.y);
                 continue;
             }
 
-            if press_in_explorer && any_trigger && dist >= 22.0 && press_time.elapsed() >= Duration::from_millis(160) {
+            let wants_open = if cached_trigger_mode == crate::settings::DragTriggerMode::Press {
+                if any_trigger {
+                    pending_press_mode = matched_mode;
+                }
+                pending_press_mode
+            } else {
+                pending_press_mode = None;
+                matched_mode
+            };
+
+            if press_in_explorer && wants_open.is_some() && dist >= 22.0 && press_time.elapsed() >= Duration::from_millis(160) {
                 if cached_files.is_none() && !lookup_in_flight {
                     lookup_in_flight = true;
                     let tx = sel_tx.clone();
@@ -1091,16 +1187,19 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
 
                 if let Some(ref files) = cached_files {
                     if !files.is_empty() {
+                        let open_mode = wants_open.unwrap_or(false);
+                        latched_mode = Some(open_mode);
+                        pending_press_mode = None;
                         wheel.present_drag(
                             files.clone(),
                             cur.x,
                             cur.y,
-                            advanced_mode,
-                            actions_mode,
+                            open_mode,
                         );
                     }
                 }
             }
+            prev_trigger_down = any_trigger;
         }
     });
 }
