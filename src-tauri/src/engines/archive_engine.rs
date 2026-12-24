@@ -200,3 +200,122 @@ pub fn convert(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), Str
     (req.on_progress)(1.0);
     Ok(())
 }
+
+/// Extracts an archive (`ZIP`, `7Z`, `TAR`, `TAR.GZ`, or `RAR` via system 7z/UnRAR/tar.exe)
+/// into `dest_dir`. Returns `dest_dir` on success.
+pub fn extract_archive(source: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    let fmt = FileFormat::detect(source).ok_or_else(|| "Unsupported archive format.".to_string())?;
+    fs::create_dir_all(dest_dir).map_err(|e| format!("Could not create extract folder: {e}"))?;
+
+    match fmt {
+        FileFormat::Zip => unpack_zip(source, dest_dir)?,
+        FileFormat::SevenZ => {
+            sevenz_rust::decompress_file(source, dest_dir)
+                .map_err(|e| format!("Could not extract 7Z archive: {e}"))?;
+        }
+        FileFormat::Tar => {
+            let f = File::open(source).map_err(|e| format!("Could not open TAR: {e}"))?;
+            unpack_tar_reader(f, dest_dir)?;
+        }
+        FileFormat::Gz => {
+            let f = File::open(source).map_err(|e| format!("Could not open TAR.GZ: {e}"))?;
+            unpack_tar_reader(GzDecoder::new(f), dest_dir)?;
+        }
+        FileFormat::Rar => extract_rar_external(source, dest_dir)?,
+        _ => return Err(format!("{} is not an archive.", fmt.display_name())),
+    }
+    Ok(dest_dir.to_path_buf())
+}
+
+fn extract_rar_external(source: &Path, dest_dir: &Path) -> Result<(), String> {
+    use std::process::Command;
+
+    let candidates: &[(&str, &str)] = &[
+        ("tar.exe", "tar"),
+        (r"C:\Program Files\7-Zip\7z.exe", "7z"),
+        (r"C:\Program Files (x86)\7-Zip\7z.exe", "7z"),
+        (r"C:\Program Files\WinRAR\UnRAR.exe", "unrar"),
+        (r"C:\Program Files (x86)\WinRAR\UnRAR.exe", "unrar"),
+    ];
+
+    let mut last_err = String::new();
+    for &(exe, kind) in candidates {
+        let mut cmd = Command::new(exe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let ok = match kind {
+            "tar" => cmd
+                .arg("-xf")
+                .arg(source)
+                .arg("-C")
+                .arg(dest_dir)
+                .output(),
+            "7z" => cmd
+                .arg("x")
+                .arg("-y")
+                .arg(format!("-o{}", dest_dir.display()))
+                .arg(source)
+                .output(),
+            _ => cmd
+                .arg("x")
+                .arg("-y")
+                .arg(source)
+                .arg(dest_dir)
+                .output(),
+        };
+        match ok {
+            Ok(out) if out.status.success() => return Ok(()),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                last_err = stderr.lines().last().unwrap_or("extraction failed").trim().to_string();
+            }
+            Err(_) => continue,
+        }
+    }
+    if last_err.is_empty() {
+        Err("Extracting RAR requires Windows 11 tar.exe (RAR5), 7-Zip, or WinRAR.".into())
+    } else {
+        Err(format!("Could not extract RAR: {last_err}"))
+    }
+}
+
+/// Compresses one or more files/folders (including mixed or unsupported types) into a `.zip` file.
+pub fn create_zip_from_paths(sources: &[PathBuf], destination: &Path) -> Result<PathBuf, String> {
+    if sources.is_empty() {
+        return Err("No files selected to zip.".into());
+    }
+    let out = File::create(destination).map_err(|e| format!("Failed creating ZIP: {e}"))?;
+    let mut zip = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    for src in sources {
+        if src.is_file() {
+            let name = src
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            zip.start_file(name, opts).map_err(|e| e.to_string())?;
+            let mut f = File::open(src).map_err(|e| e.to_string())?;
+            io::copy(&mut f, &mut zip).map_err(|e| e.to_string())?;
+        } else if src.is_dir() {
+            let root_name = src
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "folder".into());
+            let mut nested = Vec::new();
+            collect_relative_files(src, src, &mut nested)?;
+            for (rel, abs) in nested {
+                let entry_name = format!("{root_name}/{}", rel.to_string_lossy().replace('\\', "/"));
+                zip.start_file(entry_name, opts).map_err(|e| e.to_string())?;
+                let mut f = File::open(&abs).map_err(|e| e.to_string())?;
+                io::copy(&mut f, &mut zip).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(destination.to_path_buf())
+}
