@@ -202,7 +202,7 @@ fn ensure_overlay_windows(app: &AppHandle) {
         .unwrap_or(380.0);
     if app.get_webview_window("wheel").is_none() {
         if let Err(err) = WebviewWindowBuilder::new(app, "wheel", WebviewUrl::App("/?window=wheel".into()))
-            .title("Wheel Overlay")
+            .title("PowerWheel Overlay")
             .inner_size(wheel_size, wheel_size)
             .decorations(false)
             .transparent(true)
@@ -218,7 +218,7 @@ fn ensure_overlay_windows(app: &AppHandle) {
     }
     if app.get_webview_window("island").is_none() {
         if let Ok(win) = WebviewWindowBuilder::new(app, "island", WebviewUrl::App("/?window=island".into()))
-            .title("Wheel Progress")
+            .title("PowerWheel Progress")
             .inner_size(470.0, 148.0)
             .decorations(false)
             .transparent(true)
@@ -449,7 +449,7 @@ fn cmd_get_feedback_debug_info(app: AppHandle, state: State<'_, AppState>) -> St
         .unwrap_or_default();
 
     let mut out = format!(
-        "Wheel v{ver} ({}/{})\nCPU Threads: {cores}\nScreen: {screen}\nFFmpeg: {} (HW: {})\nSettings: wheelSize={}px, progress={:?}, surface={:?}, dragWheels={}, explorerMenu={}",
+        "PowerWheel v{ver} ({}/{})\nCPU Threads: {cores}\nScreen: {screen}\nFFmpeg: {} (HW: {})\nSettings: wheelSize={}px, progress={:?}, surface={:?}, dragWheels={}, explorerMenu={}",
         std::env::consts::OS,
         std::env::consts::ARCH,
         format!(
@@ -1926,7 +1926,14 @@ async fn cmd_run_merge_pdf(app: AppHandle, files: Vec<String>) {
     let cfg = state.settings.read().unwrap().clone();
     let first = PathBuf::from(&files[0]);
     let dest = make_tool_dest(&cfg, &first, "merged", "pdf");
-    let detail = format!("{} PDFs", files.len());
+    let all_pdfs = files
+        .iter()
+        .all(|p| FileFormat::detect(Path::new(p)) == Some(FileFormat::Pdf));
+    let detail = if all_pdfs {
+        format!("{} PDFs", files.len())
+    } else {
+        format!("{} files", files.len())
+    };
     let paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     state.runner.enqueue(
         "Merging",
@@ -1934,7 +1941,7 @@ async fn cmd_run_merge_pdf(app: AppHandle, files: Vec<String>) {
         "files",
         Box::new(move |_, prog| {
             let staged = crate::paths::StagedOutput::new(&dest)?;
-            pdf_ops::merge_pdfs(&paths, &staged.stage_path)?;
+            pdf_ops::merge_pdfs_and_images(&paths, &cfg.ffmpeg_path, &staged.stage_path)?;
             prog(1.0);
             Ok(vec![staged.publish()?])
         }),
@@ -2026,7 +2033,7 @@ pub fn run() {
     updater::log_info(
         "boot",
         &format!(
-            "Wheel starting os={} arch={} bg={} args={}",
+            "PowerWheel starting os={} arch={} bg={} args={}",
             std::env::consts::OS,
             std::env::consts::ARCH,
             std::env::args().any(|a| a == "--background" || a == "--headless"),
@@ -2048,15 +2055,25 @@ pub fn run() {
             let wheel_actions = argv.iter().any(|arg| arg == "--wheel-actions");
             let wheel_convert = argv.iter().any(|arg| arg == "--wheel-convert");
             let batch_flag = argv.iter().any(|arg| arg == "--batch");
+            let settings_flag = argv.iter().any(|arg| arg == "--settings");
+            let tab_arg = argv
+                .windows(2)
+                .find(|w| w[0] == "--tab")
+                .map(|w| w[1].clone());
             let raw_paths: Vec<PathBuf> = argv
                 .into_iter()
                 .skip(1)
-                .filter(|arg| !arg.starts_with("--"))
+                .filter(|arg| !arg.starts_with("--") && Some(arg) != tab_arg.as_ref())
                 .map(PathBuf::from)
                 .filter(|p| p.exists())
                 .collect();
             let files = crate::paths::expand_dropped_paths(&raw_paths, MAX_BATCH_FILES);
-            if !files.is_empty() {
+            if settings_flag {
+                let app_c = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    open_settings_window(&app_c, tab_arg.as_deref());
+                });
+            } else if !files.is_empty() {
                 let app_c = app.clone();
                 if batch_flag || (!wheel_tools && !wheel_actions && !wheel_convert && raw_paths.iter().any(|p| p.is_dir())) {
                     tauri::async_runtime::spawn_blocking(move || open_batch_window(&app_c, files));
@@ -2150,7 +2167,7 @@ pub fn run() {
 
             let _tray = TrayIconBuilder::with_id("main-tray")
                 .icon(tray_img)
-                .tooltip("Wheel: hold Shift while dragging a file")
+                .tooltip("PowerWheel: hold Shift while dragging a file")
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "convert" => pick_files_and_present(app.clone(), false, false),
@@ -2215,6 +2232,7 @@ pub fn run() {
             if let Err(err) = settings::sync_explorer_context_menu(ctx_enabled) {
                 updater::log_warn("registry", &format!("startup context menu sync failed: {err}"));
             }
+            jump_list::register_jump_list();
 
             let args: Vec<String> = std::env::args().collect();
             let cli_background = args.iter().any(|a| a == "--background" || a == "--headless");
@@ -2222,18 +2240,25 @@ pub fn run() {
             let wheel_actions = args.iter().any(|a| a == "--wheel-actions");
             let wheel_convert = args.iter().any(|a| a == "--wheel-convert");
             let batch_flag = args.iter().any(|a| a == "--batch");
+            let settings_flag = args.iter().any(|a| a == "--settings");
+            let tab_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--tab")
+                .map(|w| w[1].clone());
             let pref_background = settings.read().unwrap().start_minimized_to_tray;
             let background = cli_background || pref_background;
             let raw_cli_paths: Vec<PathBuf> = args
                 .iter()
                 .skip(1)
-                .filter(|a| !a.starts_with("--"))
+                .filter(|a| !a.starts_with("--") && Some(*a) != tab_arg.as_ref())
                 .map(PathBuf::from)
                 .filter(|p| p.exists())
                 .collect();
             let open_files = crate::paths::expand_dropped_paths(&raw_cli_paths, MAX_BATCH_FILES);
 
-            if !open_files.is_empty() {
+            if settings_flag {
+                open_settings_window(&handle, tab_arg.as_deref());
+            } else if !open_files.is_empty() {
                 if batch_flag || (!wheel_tools && !wheel_actions && !wheel_convert && raw_cli_paths.iter().any(|p| p.is_dir())) {
                     open_batch_window(&handle, open_files);
                 } else {
