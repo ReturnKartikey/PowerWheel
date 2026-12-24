@@ -47,8 +47,8 @@ fn sample_rgba(w: u32, h: u32) -> DynamicImage {
 
 #[test]
 fn conversion_matrix_and_tool_catalog_invariants() {
-    assert_eq!(ToolID::ALL.len(), 27);
-    assert_eq!(FileActionId::ALL.len(), 7);
+    assert_eq!(ToolID::ALL.len(), 31);
+    assert_eq!(FileActionId::ALL.len(), 9);
 
     let png_targets = ConversionMatrix::targets_for(FileFormat::Png);
     assert!(png_targets.contains(&FileFormat::Jpg));
@@ -79,6 +79,11 @@ fn conversion_matrix_and_tool_catalog_invariants() {
     assert_eq!(FileFormat::detect(Path::new("app.ico")), Some(FileFormat::Ico));
     assert_eq!(FileFormat::detect(Path::new("subs.ass")), Some(FileFormat::Ass));
     assert_eq!(FileFormat::detect(Path::new("archive.7z")), Some(FileFormat::SevenZ));
+    assert_eq!(FileFormat::detect(Path::new("old.flv")), Some(FileFormat::Flv));
+    assert_eq!(FileFormat::detect(Path::new("phone.3gp")), Some(FileFormat::ThreeGp));
+    assert_eq!(FileFormat::detect(Path::new("clip.ogv")), Some(FileFormat::Ogv));
+    assert_eq!(FileFormat::detect(Path::new("tone.m4r")), Some(FileFormat::M4r));
+    assert!(ConversionMatrix::targets_for(FileFormat::Gif).contains(&FileFormat::Webp));
 
     let single_img_tools = ToolID::available_for(&[FileFormat::Png]);
     assert!(single_img_tools.contains(&ToolID::Compress));
@@ -864,6 +869,53 @@ fn archive_extract_zip_bundle_gif_tools_and_subtitle_shift() {
     pdf_ops::merge_pdfs_and_images(&[img_src, pdf_src], "", &merged_mixed)
         .expect("merge_pdfs_and_images");
     assert_eq!(pdf_ops::pdf_page_count(&merged_mixed).unwrap(), 2);
+
+    // 5. Create 7Z / TAR.GZ bundles -> Extract back out
+    let sz_out = dir.join("bundle.7z");
+    archive_engine::create_sevenz_from_paths(&[f1.clone(), f2.clone()], &sz_out)
+        .expect("create_sevenz_from_paths");
+    assert!(sz_out.is_file());
+    let sz_extract = dir.join("extracted_7z");
+    archive_engine::extract_archive(&sz_out, &sz_extract).expect("extract 7z");
+    assert_eq!(fs::read(sz_extract.join("note.txt")).unwrap(), b"hello powerwheel");
+
+    let tgz_out = dir.join("bundle.tar.gz");
+    archive_engine::create_targz_from_paths(&[f1.clone(), f2.clone()], &tgz_out)
+        .expect("create_targz_from_paths");
+    assert!(tgz_out.is_file());
+    let tgz_extract = dir.join("extracted_tgz");
+    archive_engine::extract_archive(&tgz_out, &tgz_extract).expect("extract tar.gz");
+    assert_eq!(fs::read(tgz_extract.join("data.bin")).unwrap(), b"\x00\x01\x02\x03");
+
+    // 6. Subtitles: merge bilingual & re-encode legacy Latin-1 bytes to UTF-8
+    let srt_b = dir.join("sample_b.srt");
+    fs::write(
+        &srt_b,
+        "1\n00:00:02,000 --> 00:00:04,000\nHola mundo\n",
+    )
+    .unwrap();
+    let merged_srt = dir.join("bilingual.srt");
+    subtitle_engine::merge_bilingual(&srt_src, &srt_b, FileFormat::Srt, &merged_srt)
+        .expect("merge_bilingual");
+    let merged_txt = fs::read_to_string(&merged_srt).unwrap();
+    let p1 = merged_txt.find("Hello").expect("first cue");
+    let p2 = merged_txt.find("Hola mundo").expect("second cue");
+    let p3 = merged_txt.find("Second line").expect("third cue");
+    assert!(p1 < p2 && p2 < p3, "merged cues should be sorted by start time");
+
+    let latin_srt = dir.join("legacy.srt");
+    fs::write(&latin_srt, b"1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9\n").unwrap();
+    let utf8_srt = dir.join("legacy_utf8.srt");
+    subtitle_engine::reencode_utf8(&latin_srt, &utf8_srt).expect("reencode_utf8");
+    assert!(fs::read_to_string(&utf8_srt).unwrap().contains("Café"));
+
+    // 7. New video/audio quick tools availability
+    let mp4_tools = ToolID::available_for(&[FileFormat::Mp4]);
+    assert!(mp4_tools.contains(&ToolID::MuteVideo));
+    assert!(mp4_tools.contains(&ToolID::RotateVideo));
+    assert!(ToolID::available_for(&[FileFormat::Gif]).contains(&ToolID::RotateVideo));
+    assert!(ToolID::available_for(&[FileFormat::Mp3]).contains(&ToolID::FadeAudio));
+    assert!(ToolID::available_for(&[FileFormat::Mp3, FileFormat::Wav]).contains(&ToolID::JoinAudio));
 
     let _ = fs::remove_dir_all(dir);
 }
