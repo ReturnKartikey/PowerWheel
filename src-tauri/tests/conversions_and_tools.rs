@@ -47,8 +47,8 @@ fn sample_rgba(w: u32, h: u32) -> DynamicImage {
 
 #[test]
 fn conversion_matrix_and_tool_catalog_invariants() {
-    assert_eq!(ToolID::ALL.len(), 26);
-    assert_eq!(FileActionId::ALL.len(), 5);
+    assert_eq!(ToolID::ALL.len(), 27);
+    assert_eq!(FileActionId::ALL.len(), 7);
 
     let png_targets = ConversionMatrix::targets_for(FileFormat::Png);
     assert!(png_targets.contains(&FileFormat::Jpg));
@@ -797,4 +797,60 @@ fn wheel_custom_pin_order_and_hw_encoder_candidates() {
         h264_encoder_candidates(HardwareAccel::Auto, &cpu_only),
         vec!["libx264"]
     );
+}
+
+#[test]
+fn archive_extract_zip_bundle_gif_tools_and_subtitle_shift() {
+    use wheel_lib::engines::{archive_engine, subtitle_engine};
+
+    let dir = temp_dir("new-file-gaps");
+
+    // 1. Zip bundle of mixed files -> Extract back out
+    let f1 = dir.join("note.txt");
+    let f2 = dir.join("data.bin");
+    fs::write(&f1, b"hello powerwheel").unwrap();
+    fs::write(&f2, b"\x00\x01\x02\x03").unwrap();
+    let zip_out = dir.join("bundle.zip");
+    archive_engine::create_zip_from_paths(&[f1.clone(), f2.clone()], &zip_out)
+        .expect("create_zip_from_paths");
+    assert!(zip_out.is_file());
+
+    let extract_dir = dir.join("extracted");
+    archive_engine::extract_archive(&zip_out, &extract_dir).expect("extract_archive");
+    assert_eq!(fs::read(extract_dir.join("note.txt")).unwrap(), b"hello powerwheel");
+    assert_eq!(fs::read(extract_dir.join("data.bin")).unwrap(), b"\x00\x01\x02\x03");
+
+    // 2. Subtitle time-shift & strip formatting tags
+    let srt_src = dir.join("sample.srt");
+    fs::write(
+        &srt_src,
+        "1\n00:00:01,000 --> 00:00:03,000\n<i>Hello</i> world\n\n2\n00:00:05,000 --> 00:00:07,500\nSecond line\n",
+    )
+    .unwrap();
+    let srt_shifted = dir.join("shifted.srt");
+    subtitle_engine::shift_file(&srt_src, FileFormat::Srt, 1500, true, &srt_shifted)
+        .expect("shift_file +1500ms");
+    let shifted_txt = fs::read_to_string(&srt_shifted).unwrap();
+    assert!(shifted_txt.contains("00:00:02,500 --> 00:00:04,500"));
+    assert!(shifted_txt.contains("Hello world") && !shifted_txt.contains("<i>"));
+
+    // Negative shift clamps cleanly to 00:00:00,000
+    let srt_clamped = dir.join("clamped.srt");
+    subtitle_engine::shift_file(&srt_src, FileFormat::Srt, -5000, false, &srt_clamped)
+        .expect("shift_file -5000ms");
+    let clamped_txt = fs::read_to_string(&srt_clamped).unwrap();
+    assert!(clamped_txt.contains("00:00:00,000 --> 00:00:00,000"));
+    assert!(clamped_txt.contains("00:00:00,000 --> 00:00:02,500"));
+
+    // 3. GIF tools & Subtitle tools availability
+    let gif_tools = ToolID::available_for(&[FileFormat::Gif]);
+    assert!(gif_tools.contains(&ToolID::TrimVideo));
+    assert!(gif_tools.contains(&ToolID::CropVideo));
+    assert!(gif_tools.contains(&ToolID::ChangeVideoSpeed));
+    assert!(gif_tools.contains(&ToolID::Compress));
+
+    let sub_tools = ToolID::available_for(&[FileFormat::Srt]);
+    assert!(sub_tools.contains(&ToolID::ShiftSubtitles));
+
+    let _ = fs::remove_dir_all(dir);
 }
