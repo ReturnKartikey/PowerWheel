@@ -350,18 +350,11 @@ export function GlassWheel({
             const midAngle = -Math.PI / 2 + slice * index;
             const lx = cx + Math.cos(midAngle) * labelRadius;
             const ly = cy + Math.sin(midAngle) * labelRadius;
-            const liftDist = roundedPetals ? 7 : 5;
-            const liftX = selected ? Math.cos(midAngle) * liftDist : 0;
-            const liftY = selected ? Math.sin(midAngle) * liftDist : 0;
 
             return (
               <g
                 key={item.id}
-                transform={`translate(${liftX}, ${liftY}) ${
-                  selected ? `translate(${cx},${cy}) scale(1.032) translate(${-cx},${-cy})` : ""
-                }`}
                 style={{
-                  transition: "transform 95ms cubic-bezier(0.2, 0, 0, 1)",
                   cursor: interactive ? "pointer" : "default",
                 }}
               >
