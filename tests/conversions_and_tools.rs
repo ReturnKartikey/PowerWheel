@@ -1,0 +1,921 @@
+use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
+use powerwheel_rs::engines::{
+    convert_file, document_engine, docx_reader, docx_writer, image_engine, ConversionRequest,
+};
+use powerwheel_rs::models::{
+    ConversionMatrix, FileActionId, FileFormat, MetadataField, PhotoAdjustments, RectNorm,
+    RedactionBox, RedactionStyle, ToolID,
+};
+use powerwheel_rs::operations::image_ops::{
+    self, CollageLayout, CollageOptions, FrameOptions, ResizeMode,
+};
+use powerwheel_rs::operations::pdf_ops::{self, PdfPageRef, PdfSplitMode};
+use powerwheel_rs::operations::{compressor, file_actions, metadata_ops};
+use powerwheel_rs::paths::{
+    strip_verbatim_prefix, stripped_base_name, unique_url, validate_output_dir,
+    validate_source_file, StagedOutput, MAX_INPUT_BYTES,
+};
+use powerwheel_rs::settings::{AppSettings, CompressionPreset};
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use zip::write::SimpleFileOptions;
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "ot-win-test-{}-{}",
+        name,
+        uuid::Uuid::new_v4()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn sample_rgba(w: u32, h: u32) -> DynamicImage {
+    let mut img = RgbaImage::new(w, h);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let r = ((x * 255) / w.max(1)) as u8;
+        let g = ((y * 255) / h.max(1)) as u8;
+        let b = 180u8;
+        let a = if x < w / 3 && y < h / 3 { 180 } else { 255 };
+        *px = Rgba([r, g, b, a]);
+    }
+    DynamicImage::ImageRgba8(img)
+}
+
+#[test]
+fn conversion_matrix_and_tool_catalog_invariants() {
+    assert_eq!(ToolID::ALL.len(), 31);
+    assert_eq!(FileActionId::ALL.len(), 9);
+
+    let png_targets = ConversionMatrix::targets_for(FileFormat::Png);
+    assert!(png_targets.contains(&FileFormat::Jpg));
+    assert!(png_targets.contains(&FileFormat::Webp));
+    assert!(png_targets.contains(&FileFormat::Pdf));
+    assert!(png_targets.contains(&FileFormat::Docx));
+    assert!(!png_targets.contains(&FileFormat::Png));
+
+    let common = ConversionMatrix::common_targets(&[FileFormat::Png, FileFormat::Jpg]);
+    assert!(common.contains(&FileFormat::Webp));
+    assert!(common.contains(&FileFormat::Pdf));
+    assert!(!common.contains(&FileFormat::Png));
+    assert!(!common.contains(&FileFormat::Jpg));
+
+    let zip_targets = ConversionMatrix::targets_for(FileFormat::Zip);
+    assert!(zip_targets.contains(&FileFormat::SevenZ));
+    assert!(zip_targets.contains(&FileFormat::Tar));
+    assert!(zip_targets.contains(&FileFormat::Gz));
+    assert!(ConversionMatrix::targets_for(FileFormat::SevenZ).contains(&FileFormat::Zip));
+    assert!(ConversionMatrix::targets_for(FileFormat::Rar).is_empty());
+
+    assert_eq!(FileFormat::detect(Path::new("clip.ts")), Some(FileFormat::Ts));
+    assert_eq!(FileFormat::detect(Path::new("movie.m4v")), Some(FileFormat::M4v));
+    assert_eq!(FileFormat::detect(Path::new("track.aac")), Some(FileFormat::Aac));
+    assert_eq!(FileFormat::detect(Path::new("page.htm")), Some(FileFormat::Html));
+    assert_eq!(FileFormat::detect(Path::new("notes.md")), Some(FileFormat::Md));
+    assert_eq!(FileFormat::detect(Path::new("book.epub")), Some(FileFormat::Epub));
+    assert_eq!(FileFormat::detect(Path::new("app.ico")), Some(FileFormat::Ico));
+    assert_eq!(FileFormat::detect(Path::new("subs.ass")), Some(FileFormat::Ass));
+    assert_eq!(FileFormat::detect(Path::new("archive.7z")), Some(FileFormat::SevenZ));
+    assert_eq!(FileFormat::detect(Path::new("old.flv")), Some(FileFormat::Flv));
+    assert_eq!(FileFormat::detect(Path::new("phone.3gp")), Some(FileFormat::ThreeGp));
+    assert_eq!(FileFormat::detect(Path::new("clip.ogv")), Some(FileFormat::Ogv));
+    assert_eq!(FileFormat::detect(Path::new("tone.m4r")), Some(FileFormat::M4r));
+    assert!(ConversionMatrix::targets_for(FileFormat::Gif).contains(&FileFormat::Webp));
+
+    let single_img_tools = ToolID::available_for(&[FileFormat::Png]);
+    assert!(single_img_tools.contains(&ToolID::Compress));
+    assert!(single_img_tools.contains(&ToolID::EditImage));
+    assert!(!single_img_tools.contains(&ToolID::CreateCollage));
+
+    let multi_img_tools = ToolID::available_for(&[FileFormat::Png, FileFormat::Jpg]);
+    assert!(multi_img_tools.contains(&ToolID::CreateCollage));
+    assert!(!multi_img_tools.contains(&ToolID::CropImage));
+
+    let single_pdf_tools = ToolID::available_for(&[FileFormat::Pdf]);
+    assert!(single_pdf_tools.contains(&ToolID::AnnotatePDF));
+    assert!(single_pdf_tools.contains(&ToolID::MergePDF));
+    assert!(single_pdf_tools.contains(&ToolID::OrganizePDF));
+    assert!(single_pdf_tools.contains(&ToolID::SplitPDF));
+
+    assert_eq!(ToolID::available_for(&[FileFormat::Png, FileFormat::Pdf]), vec![ToolID::MergePDF]);
+    assert!(ToolID::available_for(&[FileFormat::Png, FileFormat::Mp3]).is_empty());
+}
+
+#[test]
+fn path_collision_validation_and_staged_output() {
+    let dir = temp_dir("paths");
+    assert_eq!(stripped_base_name("archive.tar.gz"), "archive");
+    assert_eq!(stripped_base_name("report.final.pdf"), "report.final");
+
+    let first = dir.join("photo 2.jpg");
+    fs::write(&first, b"abc").unwrap();
+
+    let mut reserved = HashSet::new();
+    let u1 = unique_url(&dir, "photo", "", "jpg", &reserved);
+    assert_eq!(u1, dir.join("photo.jpg"));
+    reserved.insert("photo.jpg".into());
+
+    let u2 = unique_url(&dir, "photo", "", "jpg", &reserved);
+    // Notice photo 2.jpg already exists on disk -> skips to 3
+    assert_eq!(u2, dir.join("photo 3.jpg"));
+
+    let empty = dir.join("empty.txt");
+    fs::write(&empty, b"").unwrap();
+    assert!(validate_source_file(&empty, MAX_INPUT_BYTES).is_err());
+    assert!(validate_source_file(Path::new("relative.txt"), MAX_INPUT_BYTES).is_err());
+    assert!(validate_source_file(&first, MAX_INPUT_BYTES).is_ok());
+    assert!(validate_output_dir(&dir).is_ok());
+    assert_eq!(
+        strip_verbatim_prefix(Path::new(r"\\?\C:\Users\Demo\file.png")),
+        Path::new(r"C:\Users\Demo\file.png")
+    );
+    let long_raw = format!(r"\\?\C:\{}", "a".repeat(260));
+    assert_eq!(strip_verbatim_prefix(Path::new(&long_raw)), Path::new(&long_raw));
+
+    let dest = dir.join("staged_final.txt");
+    let staged = StagedOutput::new(&dest).unwrap();
+    fs::write(&staged.stage_path, b"hello stage").unwrap();
+    let published = staged.publish().unwrap();
+    assert_eq!(published, dest);
+    assert_eq!(fs::read(&dest).unwrap(), b"hello stage");
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn image_conversions_svg_and_image_tools() {
+    let dir = temp_dir("images");
+    let src_png = dir.join("source.png");
+    let img = sample_rgba(120, 80);
+    image_engine::write_image(&img, &src_png, FileFormat::Png, 0.9, "").unwrap();
+
+    let cfg = AppSettings::default();
+    let cancel = AtomicBool::new(false);
+
+    for &(target, ext) in &[
+        (FileFormat::Jpg, "jpg"),
+        (FileFormat::Webp, "webp"),
+        (FileFormat::Bmp, "bmp"),
+        (FileFormat::Tiff, "tiff"),
+        (FileFormat::Pdf, "pdf"),
+        (FileFormat::Docx, "docx"),
+    ] {
+        let dest = dir.join(format!("out.{ext}"));
+        let out = convert_file(ConversionRequest {
+            source: &src_png,
+            source_format: FileFormat::Png,
+            target,
+            destination: &dest,
+            settings: &cfg,
+            cancel: &cancel,
+            on_progress: &|_| {},
+        })
+        .unwrap();
+        assert!(out.is_file() && fs::metadata(&out).unwrap().len() > 0);
+    }
+
+    // SVG rasterization -> PNG
+    let src_svg = dir.join("vector.svg");
+    fs::write(
+        &src_svg,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#ff5c0f"/></svg>"##,
+    )
+    .unwrap();
+    let svg_png = dir.join("vector_out.png");
+    convert_file(ConversionRequest {
+        source: &src_svg,
+        source_format: FileFormat::Svg,
+        target: FileFormat::Png,
+        destination: &svg_png,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    let raster = image_engine::load_image(&svg_png, None, "").unwrap();
+    assert!(raster.width() > 100 && raster.height() > 100);
+
+    // Image ops: crop, resize, rotate, adjust, redact, frame, collage
+    let loaded = image_engine::load_image(&src_png, None, "").unwrap();
+    let cropped = image_ops::crop_image(&loaded, 10, 10, 60, 40).unwrap();
+    assert_eq!(cropped.dimensions(), (60, 40));
+
+    let resized = image_ops::resize_image(&loaded, ResizeMode::LongEdge, 60, 50, 0, 0, true).unwrap();
+    assert_eq!(resized.dimensions(), (60, 40));
+
+    let rotated = image_ops::rotate_and_flip(&loaded, 1, true, false);
+    assert_eq!(rotated.dimensions(), (80, 120));
+
+    let adjusted = image_ops::adjust_image(
+        &loaded,
+        &PhotoAdjustments {
+            monochrome: true,
+            contrast: 1.2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(adjusted.dimensions(), (120, 80));
+
+    let redacted = image_ops::redact_image(
+        &loaded,
+        &[RedactionBox {
+            id: "1".into(),
+            rect: RectNorm {
+                x: 0.2,
+                y: 0.2,
+                width: 0.4,
+                height: 0.4,
+            },
+            style: RedactionStyle::Solid,
+            color: "#111111".into(),
+            start: 0.0,
+            end: None,
+            label: "Box".into(),
+        }],
+    );
+    let center_px = redacted.get_pixel(45, 32);
+    assert_eq!(center_px.0, [17, 17, 17, 255]);
+
+    let framed = image_ops::frame_image(
+        &loaded,
+        &FrameOptions {
+            background_kind: "gradient".into(),
+            color: "#ffffff".into(),
+            gradient_a: "#ff5c0f".into(),
+            gradient_b: "#111318".into(),
+            gradient_angle: 45.0,
+            background_image_path: None,
+            background_blur: 0.0,
+            aspect_ratio: Some(1.0),
+            padding: 0.1,
+            corner_radius: 12.0,
+            shadow: 16.0,
+        },
+        "",
+    )
+    .unwrap();
+    assert_eq!(framed.width(), framed.height());
+    assert!(framed.width() >= loaded.width());
+
+    let collage = image_ops::create_collage(
+        &[loaded.clone(), cropped],
+        &CollageOptions {
+            layout: CollageLayout::Grid,
+            width: 400,
+            height: 300,
+            spacing: 12.0,
+            corner_radius: 8.0,
+            background: "#ffffff".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(collage.dimensions(), (400, 300));
+
+    // Image compressor
+    let compressed_jpg = dir.join("compressed.jpg");
+    compressor::compress(
+        &src_png,
+        CompressionPreset::Strong,
+        80,
+        Some(15_000),
+        &compressed_jpg,
+        "",
+        &cancel,
+        &|_| {},
+    )
+    .unwrap();
+    assert!(fs::metadata(&compressed_jpg).unwrap().len() <= 15_000);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pdf_merge_split_organize_and_metadata() {
+    let dir = temp_dir("docs-pdf");
+
+    let pdf_a = dir.join("a.pdf");
+    let pdf_b = dir.join("b.pdf");
+    document_engine::write_text_pdf("Page one alpha\x0CPage two beta", &pdf_a).unwrap();
+    document_engine::write_text_pdf("Page three gamma", &pdf_b).unwrap();
+
+    let rots_a = pdf_ops::get_page_rotations(&pdf_a).unwrap();
+    assert_eq!(rots_a.len(), 2);
+
+    let merged = dir.join("merged.pdf");
+    pdf_ops::merge_pdfs(&[pdf_a.clone(), pdf_b.clone()], &merged).unwrap();
+    assert_eq!(pdf_ops::get_page_rotations(&merged).unwrap().len(), 3);
+
+    let split_dir = dir.join("split");
+    let parts = pdf_ops::split_pdf(&merged, PdfSplitMode::Ranges, 1, "1-2, 3", &split_dir).unwrap();
+    assert_eq!(parts.len(), 2);
+    assert_eq!(pdf_ops::get_page_rotations(&parts[0]).unwrap().len(), 2);
+    assert_eq!(pdf_ops::get_page_rotations(&parts[1]).unwrap().len(), 1);
+
+    let organized = dir.join("organized.pdf");
+    pdf_ops::assemble_pages(
+        &[
+            PdfPageRef {
+                id: "p1".into(),
+                source_index: 2,
+                rotation: 90,
+                source_path: merged.to_string_lossy().to_string(),
+            },
+            PdfPageRef {
+                id: "p2".into(),
+                source_index: 0,
+                rotation: 180,
+                source_path: merged.to_string_lossy().to_string(),
+            },
+        ],
+        &organized,
+    )
+    .unwrap();
+    assert_eq!(pdf_ops::get_page_rotations(&organized).unwrap(), vec![90, 180]);
+
+    let pdf_meta_out = dir.join("meta_edited.pdf");
+    let cancel = AtomicBool::new(false);
+    metadata_ops::write_metadata(
+        &organized,
+        &[MetadataField {
+            id: "pdf.Title".into(),
+            group: "Document".into(),
+            key: "Title".into(),
+            value: "Wheel Report".into(),
+            editable: true,
+            sensitive: false,
+        }],
+        false,
+        false,
+        &pdf_meta_out,
+        "",
+        &cancel,
+        &|_| {},
+    )
+    .unwrap();
+    let fields = metadata_ops::read_metadata(&pdf_meta_out, "");
+    assert!(fields
+        .iter()
+        .any(|f| f.id == "pdf.Title" && f.value == "Wheel Report"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pdf_hayro_thumbnail_and_image_render() {
+    let dir = temp_dir("docs-hayro");
+    let pdf_a = dir.join("thumb.pdf");
+    document_engine::write_text_pdf("Thumbnail test page", &pdf_a).unwrap();
+    let thumb_url = pdf_ops::render_pdf_thumbnail_data_url(&pdf_a, 0, 120).unwrap();
+    assert!(thumb_url.starts_with("data:image/png;base64,"));
+
+    let cfg = AppSettings::default();
+    let cancel = AtomicBool::new(false);
+    let png_out = dir.join("rendered_page.png");
+    convert_file(ConversionRequest {
+        source: &pdf_a,
+        source_format: FileFormat::Pdf,
+        target: FileFormat::Png,
+        destination: &png_out,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(png_out.is_file() && fs::metadata(&png_out).unwrap().len() > 0);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn docx_roundtrip_and_xxe_guard() {
+    let dir = temp_dir("docs-docx");
+
+    let docx_path = dir.join("sample.docx");
+    docx_writer::write_docx(
+        &[
+            docx_writer::DocxBlock::Paragraph("First heading line".into()),
+            docx_writer::DocxBlock::PageBreak,
+            docx_writer::DocxBlock::Paragraph("Second page line & <check>".into()),
+        ],
+        &docx_path,
+    )
+    .unwrap();
+    let extracted = docx_reader::extract_docx_lines(&docx_path).unwrap();
+    assert!(extracted.iter().any(|l| l.contains("First heading line")));
+    assert!(extracted.iter().any(|l| l.contains("Second page line & <check>")));
+
+    let evil_docx = dir.join("evil.docx");
+    {
+        let f = fs::File::create(&evil_docx).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opt = SimpleFileOptions::default();
+        zw.start_file("[Content_Types].xml", opt).unwrap();
+        zw.write_all(br#"<!DOCTYPE foo><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>"#).unwrap();
+        zw.finish().unwrap();
+    }
+    assert!(docx_reader::extract_docx_lines(&evil_docx).is_err());
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn subtitle_and_file_actions() {
+    let dir = temp_dir("docs-sub");
+    let cancel = AtomicBool::new(false);
+
+    let srt_src = dir.join("captions.srt");
+    fs::write(
+        &srt_src,
+        "1\n00:00:01,000 --> 00:00:03,500\nHello Wheel!\n\n2\n00:00:04,000 --> 00:00:06,250\nWindows Edition.\n",
+    )
+    .unwrap();
+    let cfg = AppSettings::default();
+    let vtt_dest = dir.join("captions.vtt");
+    convert_file(ConversionRequest {
+        source: &srt_src,
+        source_format: FileFormat::Srt,
+        target: FileFormat::Vtt,
+        destination: &vtt_dest,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    let vtt_txt = fs::read_to_string(&vtt_dest).unwrap();
+    assert!(vtt_txt.starts_with("WEBVTT"));
+    assert!(vtt_txt.contains("00:00:01.000 --> 00:00:03.500"));
+
+    let duped = file_actions::duplicate_files(std::slice::from_ref(&srt_src)).unwrap();
+    assert_eq!(duped.len(), 1);
+    assert!(duped[0].is_file() && duped[0] != srt_src);
+
+    let duped2 = file_actions::duplicate_files(std::slice::from_ref(&srt_src)).unwrap();
+    assert_ne!(duped2[0], duped[0]);
+    assert!(duped2[0].to_string_lossy().contains("copy 2"));
+
+    let wide = file_actions::encode_dropfiles_wide_list(&[srt_src.clone(), vtt_dest.clone()]);
+    assert!(wide.ends_with(&[0, 0]));
+    #[cfg(windows)]
+    {
+        let drop_buf = file_actions::build_dropfiles_bytes(&[srt_src.clone(), vtt_dest.clone()]);
+        assert_eq!(u32::from_le_bytes(drop_buf[0..4].try_into().unwrap()), 20);
+        assert_eq!(u32::from_le_bytes(drop_buf[16..20].try_into().unwrap()), 1);
+        assert_eq!(drop_buf.len(), 20 + wide.len() * 2);
+    }
+
+    let sha = file_actions::hash_report(&[srt_src]).unwrap();
+    assert!(sha.contains("captions.srt"));
+    assert!(sha.split_whitespace().next().unwrap().len() == 64);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn new_formats_conversions_work_end_to_end() {
+    let dir = temp_dir("new-formats");
+    let cancel = AtomicBool::new(false);
+    let cfg = AppSettings::default();
+
+    // 1. PNG -> ICO (multi-size) -> PNG
+    let png_src = dir.join("logo.png");
+    sample_rgba(256, 256).save(&png_src).unwrap();
+    let ico_dest = dir.join("logo.ico");
+    convert_file(ConversionRequest {
+        source: &png_src,
+        source_format: FileFormat::Png,
+        target: FileFormat::Ico,
+        destination: &ico_dest,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(ico_dest.is_file() && fs::metadata(&ico_dest).unwrap().len() > 200);
+
+    let png_round = dir.join("logo_back.png");
+    convert_file(ConversionRequest {
+        source: &ico_dest,
+        source_format: FileFormat::Ico,
+        target: FileFormat::Png,
+        destination: &png_round,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(png_round.is_file());
+
+    // 2. Markdown -> HTML & PDF & TXT
+    let md_src = dir.join("readme.md");
+    fs::write(&md_src, "# Title\n\n- First item\n- Second **bold** item\n\n```rs\nlet x = 1;\n```\n").unwrap();
+    for (target, ext) in [
+        (FileFormat::Html, "html"),
+        (FileFormat::Pdf, "pdf"),
+        (FileFormat::Txt, "txt"),
+    ] {
+        let dest = dir.join(format!("readme.{ext}"));
+        convert_file(ConversionRequest {
+            source: &md_src,
+            source_format: FileFormat::Md,
+            target,
+            destination: &dest,
+            settings: &cfg,
+            cancel: &cancel,
+            on_progress: &|_| {},
+        })
+        .unwrap();
+        assert!(dest.is_file() && fs::metadata(&dest).unwrap().len() > 10);
+    }
+
+    // 3. HTML -> MD & PDF
+    let html_src = dir.join("page.html");
+    fs::write(&html_src, "<html><body><h1>Hello</h1><p>World &amp; Wheel</p></body></html>").unwrap();
+    let md_out = dir.join("page.md");
+    convert_file(ConversionRequest {
+        source: &html_src,
+        source_format: FileFormat::Html,
+        target: FileFormat::Md,
+        destination: &md_out,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    let md_content = fs::read_to_string(&md_out).unwrap();
+    assert!(md_content.contains("# Hello") && md_content.contains("World & Wheel"));
+
+    // 4. CSV -> JSON & TSV & PDF
+    let csv_src = dir.join("data.csv");
+    fs::write(&csv_src, "name,role\nAlice,Dev\nBob,Design\n").unwrap();
+    let json_out = dir.join("data.json");
+    convert_file(ConversionRequest {
+        source: &csv_src,
+        source_format: FileFormat::Csv,
+        target: FileFormat::Json,
+        destination: &json_out,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    let json_txt = fs::read_to_string(&json_out).unwrap();
+    assert!(json_txt.contains("\"Alice\"") && json_txt.contains("\"Design\""));
+
+    let tsv_out = dir.join("data.tsv");
+    convert_file(ConversionRequest {
+        source: &csv_src,
+        source_format: FileFormat::Csv,
+        target: FileFormat::Tsv,
+        destination: &tsv_out,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(fs::read_to_string(&tsv_out).unwrap().contains("Alice\tDev"));
+
+    let csv_pdf = dir.join("data.pdf");
+    convert_file(ConversionRequest {
+        source: &csv_src,
+        source_format: FileFormat::Csv,
+        target: FileFormat::Pdf,
+        destination: &csv_pdf,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(pdf_ops::pdf_page_count(&csv_pdf).unwrap() >= 1);
+
+    // 5. Minimal EPUB -> TXT & PDF
+    let epub_src = dir.join("book.epub");
+    {
+        let f = fs::File::create(&epub_src).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        z.start_file("META-INF/container.xml", opts).unwrap();
+        z.write_all(br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#).unwrap();
+        z.start_file("OEBPS/content.opf", opts).unwrap();
+        z.write_all(br#"<package><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="ch1"/></spine></package>"#).unwrap();
+        z.start_file("OEBPS/ch1.xhtml", opts).unwrap();
+        z.write_all(b"<html><body><h1>Chapter One</h1><p>Once upon a time.</p></body></html>").unwrap();
+        z.finish().unwrap();
+    }
+    let epub_txt = dir.join("book.txt");
+    convert_file(ConversionRequest {
+        source: &epub_src,
+        source_format: FileFormat::Epub,
+        target: FileFormat::Txt,
+        destination: &epub_txt,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(fs::read_to_string(&epub_txt).unwrap().contains("Once upon a time."));
+
+    // 6. ASS <-> SRT subtitles
+    let ass_src = dir.join("subs.ass");
+    fs::write(
+        &ass_src,
+        "[Script Info]\nScriptType: v4.00+\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.50,Default,,0,0,0,,Line 1\\NLine 2\n",
+    )
+    .unwrap();
+    let srt_out = dir.join("subs.srt");
+    convert_file(ConversionRequest {
+        source: &ass_src,
+        source_format: FileFormat::Ass,
+        target: FileFormat::Srt,
+        destination: &srt_out,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    let srt_txt = fs::read_to_string(&srt_out).unwrap();
+    assert!(srt_txt.contains("00:00:01,000 --> 00:00:03,500") && srt_txt.contains("Line 1\nLine 2"));
+
+    // 7. Archive ZIP -> 7Z -> TAR.GZ -> ZIP
+    let zip_src = dir.join("bundle.zip");
+    {
+        let f = fs::File::create(&zip_src).unwrap();
+        let mut z = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+        z.start_file("hello.txt", opts).unwrap();
+        z.write_all(b"wheel archive test").unwrap();
+        z.finish().unwrap();
+    }
+    let sz_dest = dir.join("bundle.7z");
+    convert_file(ConversionRequest {
+        source: &zip_src,
+        source_format: FileFormat::Zip,
+        target: FileFormat::SevenZ,
+        destination: &sz_dest,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(sz_dest.is_file() && fs::metadata(&sz_dest).unwrap().len() > 20);
+
+    let tgz_dest = dir.join("bundle.tar.gz");
+    convert_file(ConversionRequest {
+        source: &sz_dest,
+        source_format: FileFormat::SevenZ,
+        target: FileFormat::Gz,
+        destination: &tgz_dest,
+        settings: &cfg,
+        cancel: &cancel,
+        on_progress: &|_| {},
+    })
+    .unwrap();
+    assert!(tgz_dest.is_file());
+
+    // 8. Fast PDF single-pass inspection
+    let (rots, thumbs) = pdf_ops::inspect_pdf_with_thumbnails(&csv_pdf, 180).unwrap();
+    assert!(!rots.is_empty());
+    assert_eq!(rots.len(), thumbs.len());
+    assert!(thumbs[0].starts_with("data:image/jpeg;base64,"));
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn compress_pdf_smart_caps_oversized_pages_and_respects_target_bytes() {
+    use powerwheel_rs::engines::image_engine;
+
+    let dir = temp_dir("compress-pdf-smart");
+
+    // 1. Build a detailed 2-page PDF so JPEG quality step-down produces measurable savings
+    let mut noisy_pages = Vec::new();
+    for p in 0..2u32 {
+        let mut img = image::RgbaImage::new(1200, 1600);
+        let mut seed: u32 = 0x1234_5678 ^ (p.wrapping_mul(0x9e37_79b9));
+        for y in 0..1600u32 {
+            for x in 0..1200u32 {
+                // Deterministic pseudo-noise + gradient so JPEG compression has real entropy
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let n = ((seed >> 24) & 0x3f) as u8;
+                let r = ((x * 255 / 1200) as u8).saturating_add(n);
+                let g = ((y * 255 / 1600) as u8).saturating_add(n / 2);
+                let b = (((x + y) % 255) as u8).saturating_add(n / 3);
+                img.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+            }
+        }
+        noisy_pages.push(DynamicImage::ImageRgba8(img));
+    }
+
+    let large_pdf = dir.join("large_noisy.pdf");
+    image_engine::write_images_pdf_with_quality(&noisy_pages, None, 0.0, 95, &large_pdf, &|_| {})
+        .expect("write noisy PDF");
+    let src_size = fs::metadata(&large_pdf).unwrap().len();
+    assert!(src_size > 150_000, "expected substantial synthetic PDF, got {src_size}");
+
+    // Target 45% of source size
+    let target = (src_size as f64 * 0.45) as u64;
+    let out_pdf = dir.join("compressed_target.pdf");
+    pdf_ops::compress_pdf_smart(&large_pdf, false, 0, Some(target), 150.0, &out_pdf, &|_| {})
+        .expect("compress_pdf_smart with target_bytes");
+
+    let out_size = fs::metadata(&out_pdf).unwrap().len();
+    assert_eq!(pdf_ops::pdf_page_count(&out_pdf).unwrap(), 2, "must preserve page count");
+    assert!(
+        out_size <= target,
+        "expected output ({out_size} B) <= target ({target} B) from src ({src_size} B)"
+    );
+
+    // 2. Oversized page PDF (4500 x 6000 pt -> would exceed 40 MP at 150 DPI if uncapped)
+    let huge_pdf = dir.join("huge_page.pdf");
+    let mut doc = lopdf::Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        b"0.2 0.4 0.8 rg 100 100 4000 5000 re f".to_vec(),
+    ));
+    let mut page_dict = lopdf::Dictionary::new();
+    page_dict.set("Type", "Page");
+    page_dict.set("Parent", pages_id);
+    page_dict.set("MediaBox", vec![0.into(), 0.into(), 4500.into(), 6000.into()]);
+    page_dict.set("Contents", content_id);
+    let page_id = doc.add_object(page_dict);
+
+    let mut pages_dict = lopdf::Dictionary::new();
+    pages_dict.set("Type", "Pages");
+    pages_dict.set("Kids", vec![page_id.into()]);
+    pages_dict.set("Count", 1);
+    doc.objects.insert(pages_id, lopdf::Object::Dictionary(pages_dict));
+
+    let mut catalog_dict = lopdf::Dictionary::new();
+    catalog_dict.set("Type", "Catalog");
+    catalog_dict.set("Pages", pages_id);
+    let catalog_id = doc.add_object(catalog_dict);
+    doc.trailer.set("Root", catalog_id);
+    doc.save(&huge_pdf).expect("save huge page pdf");
+
+    let huge_out = dir.join("huge_compressed.pdf");
+    pdf_ops::compress_pdf_smart(&huge_pdf, true, 0, None, 150.0, &huge_out, &|_| {})
+        .expect("oversized PDF must cap dimensions instead of failing 40 MP limit");
+    assert_eq!(pdf_ops::pdf_page_count(&huge_out).unwrap(), 1);
+
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn wheel_custom_pin_order_and_hw_encoder_candidates() {
+    use std::collections::HashSet;
+    use powerwheel_rs::platform::wheel_overlay::apply_wheel_order;
+    use powerwheel_rs::engines::video_engine::h264_encoder_candidates;
+    use powerwheel_rs::settings::HardwareAccel;
+
+    // Pinned ordering keeps pinned keys first in exact order, ignores missing pins, preserves rest
+    let items = vec!["bmp", "jpg", "png", "webp", "pdf"];
+    let pinned = vec!["pdf".to_string(), "missing".to_string(), "jpg".to_string()];
+    let ordered = apply_wheel_order(items, &pinned, |s| s);
+    assert_eq!(ordered, vec!["pdf", "jpg", "bmp", "png", "webp"]);
+
+    // Hardware encoder selection & fallback ordering
+    let all_hw: HashSet<String> = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Auto, &all_hw),
+        vec!["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Qsv, &all_hw),
+        vec!["h264_qsv", "libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Cpu, &all_hw),
+        vec!["libx264"]
+    );
+
+    let cpu_only: HashSet<String> = ["libx264"].into_iter().map(String::from).collect();
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Nvenc, &cpu_only),
+        vec!["libx264"]
+    );
+    assert_eq!(
+        h264_encoder_candidates(HardwareAccel::Auto, &cpu_only),
+        vec!["libx264"]
+    );
+}
+
+#[test]
+fn archive_extract_zip_bundle_gif_tools_and_subtitle_shift() {
+    use powerwheel_rs::engines::{archive_engine, subtitle_engine};
+
+    let dir = temp_dir("new-file-gaps");
+
+    // 1. Zip bundle of mixed files -> Extract back out
+    let f1 = dir.join("note.txt");
+    let f2 = dir.join("data.bin");
+    fs::write(&f1, b"hello powerwheel").unwrap();
+    fs::write(&f2, b"\x00\x01\x02\x03").unwrap();
+    let zip_out = dir.join("bundle.zip");
+    archive_engine::create_zip_from_paths(&[f1.clone(), f2.clone()], &zip_out)
+        .expect("create_zip_from_paths");
+    assert!(zip_out.is_file());
+
+    let extract_dir = dir.join("extracted");
+    archive_engine::extract_archive(&zip_out, &extract_dir).expect("extract_archive");
+    assert_eq!(fs::read(extract_dir.join("note.txt")).unwrap(), b"hello powerwheel");
+    assert_eq!(fs::read(extract_dir.join("data.bin")).unwrap(), b"\x00\x01\x02\x03");
+
+    // 2. Subtitle time-shift & strip formatting tags
+    let srt_src = dir.join("sample.srt");
+    fs::write(
+        &srt_src,
+        "1\n00:00:01,000 --> 00:00:03,000\n<i>Hello</i> world\n\n2\n00:00:05,000 --> 00:00:07,500\nSecond line\n",
+    )
+    .unwrap();
+    let srt_shifted = dir.join("shifted.srt");
+    subtitle_engine::shift_file(&srt_src, FileFormat::Srt, 1500, true, &srt_shifted)
+        .expect("shift_file +1500ms");
+    let shifted_txt = fs::read_to_string(&srt_shifted).unwrap();
+    assert!(shifted_txt.contains("00:00:02,500 --> 00:00:04,500"));
+    assert!(shifted_txt.contains("Hello world") && !shifted_txt.contains("<i>"));
+
+    // Negative shift clamps cleanly to 00:00:00,000
+    let srt_clamped = dir.join("clamped.srt");
+    subtitle_engine::shift_file(&srt_src, FileFormat::Srt, -5000, false, &srt_clamped)
+        .expect("shift_file -5000ms");
+    let clamped_txt = fs::read_to_string(&srt_clamped).unwrap();
+    assert!(clamped_txt.contains("00:00:00,000 --> 00:00:00,000"));
+    assert!(clamped_txt.contains("00:00:00,000 --> 00:00:02,500"));
+
+    // 3. GIF tools & Subtitle tools availability
+    let gif_tools = ToolID::available_for(&[FileFormat::Gif]);
+    assert!(gif_tools.contains(&ToolID::TrimVideo));
+    assert!(gif_tools.contains(&ToolID::CropVideo));
+    assert!(gif_tools.contains(&ToolID::ChangeVideoSpeed));
+    assert!(gif_tools.contains(&ToolID::Compress));
+
+    let sub_tools = ToolID::available_for(&[FileFormat::Srt]);
+    assert!(sub_tools.contains(&ToolID::ShiftSubtitles));
+
+    // 4. Mixed Images + PDFs -> MergePDF
+    let mixed_tools = ToolID::available_for(&[FileFormat::Png, FileFormat::Pdf]);
+    assert!(mixed_tools.contains(&ToolID::MergePDF));
+    let img_src = dir.join("pic.png");
+    sample_rgba(320, 240).save(&img_src).unwrap();
+    let pdf_src = dir.join("one.pdf");
+    powerwheel_rs::engines::image_engine::write_images_pdf(&[sample_rgba(320, 240)], None, 0.0, &pdf_src, &|_| {}).unwrap();
+    let merged_mixed = dir.join("mixed_merged.pdf");
+    pdf_ops::merge_pdfs_and_images(&[img_src, pdf_src], "", &merged_mixed)
+        .expect("merge_pdfs_and_images");
+    assert_eq!(pdf_ops::pdf_page_count(&merged_mixed).unwrap(), 2);
+
+    // 5. Create 7Z / TAR.GZ bundles -> Extract back out
+    let sz_out = dir.join("bundle.7z");
+    archive_engine::create_sevenz_from_paths(&[f1.clone(), f2.clone()], &sz_out)
+        .expect("create_sevenz_from_paths");
+    assert!(sz_out.is_file());
+    let sz_extract = dir.join("extracted_7z");
+    archive_engine::extract_archive(&sz_out, &sz_extract).expect("extract 7z");
+    assert_eq!(fs::read(sz_extract.join("note.txt")).unwrap(), b"hello powerwheel");
+
+    let tgz_out = dir.join("bundle.tar.gz");
+    archive_engine::create_targz_from_paths(&[f1.clone(), f2.clone()], &tgz_out)
+        .expect("create_targz_from_paths");
+    assert!(tgz_out.is_file());
+    let tgz_extract = dir.join("extracted_tgz");
+    archive_engine::extract_archive(&tgz_out, &tgz_extract).expect("extract tar.gz");
+    assert_eq!(fs::read(tgz_extract.join("data.bin")).unwrap(), b"\x00\x01\x02\x03");
+
+    // 6. Subtitles: merge bilingual & re-encode legacy Latin-1 bytes to UTF-8
+    let srt_b = dir.join("sample_b.srt");
+    fs::write(
+        &srt_b,
+        "1\n00:00:02,000 --> 00:00:04,000\nHola mundo\n",
+    )
+    .unwrap();
+    let merged_srt = dir.join("bilingual.srt");
+    subtitle_engine::merge_bilingual(&srt_src, &srt_b, FileFormat::Srt, &merged_srt)
+        .expect("merge_bilingual");
+    let merged_txt = fs::read_to_string(&merged_srt).unwrap();
+    let p1 = merged_txt.find("Hello").expect("first cue");
+    let p2 = merged_txt.find("Hola mundo").expect("second cue");
+    let p3 = merged_txt.find("Second line").expect("third cue");
+    assert!(p1 < p2 && p2 < p3, "merged cues should be sorted by start time");
+
+    let latin_srt = dir.join("legacy.srt");
+    fs::write(&latin_srt, b"1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9\n").unwrap();
+    let utf8_srt = dir.join("legacy_utf8.srt");
+    subtitle_engine::reencode_utf8(&latin_srt, &utf8_srt).expect("reencode_utf8");
+    assert!(fs::read_to_string(&utf8_srt).unwrap().contains("Café"));
+
+    // 7. New video/audio quick tools availability
+    let mp4_tools = ToolID::available_for(&[FileFormat::Mp4]);
+    assert!(mp4_tools.contains(&ToolID::MuteVideo));
+    assert!(mp4_tools.contains(&ToolID::RotateVideo));
+    assert!(ToolID::available_for(&[FileFormat::Gif]).contains(&ToolID::RotateVideo));
+    assert!(ToolID::available_for(&[FileFormat::Mp3]).contains(&ToolID::FadeAudio));
+    assert!(ToolID::available_for(&[FileFormat::Mp3, FileFormat::Wav]).contains(&ToolID::JoinAudio));
+
+    let _ = fs::remove_dir_all(dir);
+}
