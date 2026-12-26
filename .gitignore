@@ -1,0 +1,22 @@
+﻿# Rust build outputs
+/target
+Cargo.lock.bak
+
+# Installer and release distribution artifacts
+/dist
+*.exe
+*.sha256
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
