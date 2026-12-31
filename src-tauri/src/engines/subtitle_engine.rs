@@ -54,7 +54,7 @@ pub fn parse(text: &str, hint: FileFormat) -> Vec<SubtitleCue> {
             let start = parse_timestamp(parts[0]);
             let end_token = parts
                 .get(1)
-                .and_then(|s| s.trim().split_whitespace().next())
+                .and_then(|s| s.split_whitespace().next())
                 .unwrap_or("");
             let end = parse_timestamp(end_token);
             let mut body = Vec::new();
@@ -63,15 +63,14 @@ pub fn parse(text: &str, hint: FileFormat) -> Vec<SubtitleCue> {
                 body.push(lines[index]);
                 index += 1;
             }
-            if let (Some(s), Some(e)) = (start, end) {
-                if e >= s {
+            if let (Some(s), Some(e)) = (start, end)
+                && e >= s {
                     cues.push(SubtitleCue {
                         start: s,
                         end: e,
                         text: body.join("\n"),
                     });
                 }
-            }
         } else {
             index += 1;
         }
@@ -153,8 +152,8 @@ fn parse_ass(text: &str) -> Vec<SubtitleCue> {
         let Some(t_raw) = fields.get(text_idx) else {
             continue;
         };
-        if let (Some(start), Some(end)) = (parse_timestamp(s_raw), parse_timestamp(e_raw)) {
-            if end >= start {
+        if let (Some(start), Some(end)) = (parse_timestamp(s_raw), parse_timestamp(e_raw))
+            && end >= start {
                 let clean_text = strip_tags(&t_raw.trim().replace("\\N", "\n").replace("\\n", "\n"));
                 cues.push(SubtitleCue {
                     start,
@@ -162,7 +161,6 @@ fn parse_ass(text: &str) -> Vec<SubtitleCue> {
                     text: clean_text,
                 });
             }
-        }
     }
     cues
 }
