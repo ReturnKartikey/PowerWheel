@@ -372,12 +372,12 @@ pub fn assemble_pages(pages: &[PdfPageRef], destination: &Path) -> Result<(), St
     let mut cache: std::collections::HashMap<String, Document> = std::collections::HashMap::new();
 
     for pref in pages {
-        let src = if let Some(cached) = cache.get(&pref.source_path) {
-            cached
-        } else {
-            let loaded = load_lopdf(Path::new(&pref.source_path))?;
-            cache.insert(pref.source_path.clone(), loaded);
-            cache.get(&pref.source_path).unwrap()
+        let src = match cache.entry(pref.source_path.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let loaded = load_lopdf(Path::new(&pref.source_path))?;
+                e.insert(loaded)
+            }
         };
         let total = src.get_pages().len();
         if pref.source_index >= total {
