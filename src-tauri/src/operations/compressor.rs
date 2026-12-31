@@ -14,11 +14,10 @@ pub fn output_format(path: &Path, ffmpeg_path: &str) -> FileFormat {
     match fmt.category() {
         FormatCategory::Image => match fmt {
             FileFormat::Png => {
-                if let Ok(img) = image_engine::load_image(path, None, ffmpeg_path) {
-                    if image_engine::has_transparency(&img) {
+                if let Ok(img) = image_engine::load_image(path, None, ffmpeg_path)
+                    && image_engine::has_transparency(&img) {
                         return FileFormat::Png;
                     }
-                }
                 FileFormat::Jpg
             }
             FileFormat::Bmp | FileFormat::Tiff | FileFormat::Svg | FileFormat::Ico => FileFormat::Jpg,
