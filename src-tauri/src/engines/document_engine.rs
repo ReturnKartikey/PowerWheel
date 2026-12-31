@@ -79,14 +79,16 @@ pub fn write_text_pdf(text: &str, destination: &Path) -> Result<(), String> {
 
     let mut pages: Vec<Vec<String>> = vec![Vec::new()];
     for section in text.split(PAGE_BREAK) {
-        if !pages.last().unwrap().is_empty() {
+        if pages.last().is_some_and(|p| !p.is_empty()) {
             pages.push(Vec::new());
         }
         for line in wrap_text_lines(section, max_chars) {
-            if pages.last().unwrap().len() >= lines_per_page {
+            if pages.last().is_none_or(|p| p.len() >= lines_per_page) {
                 pages.push(Vec::new());
             }
-            pages.last_mut().unwrap().push(line);
+            if let Some(last) = pages.last_mut() {
+                last.push(line);
+            }
         }
     }
     if pages.len() > 200 {
@@ -182,7 +184,7 @@ pub fn render_text_to_image(text: &str) -> Result<image::DynamicImage, String> {
     let max_chars = ((PAGE_W - MARGIN * 2.0) / (FONT_SIZE * 0.52)).floor() as usize;
     let lines = wrap_text_lines(text, max_chars);
     let lines_per_page = (((page_h as f32 - margin_px * 2.0) / leading_px).floor() as usize).max(1);
-    let page_count = ((lines.len() + lines_per_page - 1) / lines_per_page).max(1).min(20);
+    let page_count = lines.len().div_ceil(lines_per_page).max(1).min(20);
 
     let total_h = page_h * page_count as u32;
     image_engine::validate_dimensions(page_w, total_h)?;
@@ -427,7 +429,9 @@ fn write_styled_pdf(styled: &[StyledLine], destination: &Path) -> Result<(), Str
             } else {
                 line
             };
-            let ops = page_contents.last_mut().unwrap();
+            let Some(ops) = page_contents.last_mut() else {
+                continue;
+            };
             ops.push(Operation::new("BT", vec![]));
             ops.push(Operation::new("Tf", vec![Object::Name(font_name.to_vec()), (font_sz as f32).into()]));
             ops.push(Operation::new("Td", vec![((MARGIN + indent) as f32).into(), (y as f32).into()]));
@@ -616,8 +620,8 @@ fn html_to_markdown_and_text(html: &str) -> (String, String) {
                 break;
             }
         }
-        if bytes[i] == b'<' {
-            if let Some(rel_end) = html[i..].find('>') {
+        if bytes[i] == b'<'
+            && let Some(rel_end) = html[i..].find('>') {
                 let raw_tag = html[i + 1..i + rel_end].trim();
                 let tag_lower = raw_tag.to_ascii_lowercase();
                 let name = tag_lower.split_whitespace().next().unwrap_or("");
@@ -653,7 +657,6 @@ fn html_to_markdown_and_text(html: &str) -> (String, String) {
                 i += rel_end + 1;
                 continue;
             }
-        }
         let next_lt = html[i..].find('<').map(|p| i + p).unwrap_or(html.len());
         let chunk = decode_html_entities(&html[i..next_lt]);
         let collapsed: String = chunk.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -924,7 +927,7 @@ fn read_zip_string(archive: &mut zip::ZipArchive<File>, name: &str) -> Option<St
     Some(s)
 }
 
-fn parse_xml_attr<'a>(tag_chunk: &'a str, attr: &str) -> Option<String> {
+fn parse_xml_attr(tag_chunk: &str, attr: &str) -> Option<String> {
     for quote in ['"', '\''] {
         let needle = format!("{attr}={quote}");
         if let Some(pos) = tag_chunk.find(&needle) {
@@ -947,8 +950,8 @@ fn convert_epub(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), St
             .split('<')
             .find(|t| t.trim_start().starts_with("rootfile"))
             .and_then(|t| parse_xml_attr(t, "full-path"));
-        if let Some(opf_path) = opf_path {
-            if let Some(opf_xml) = read_zip_string(&mut archive, &opf_path) {
+        if let Some(opf_path) = opf_path
+            && let Some(opf_xml) = read_zip_string(&mut archive, &opf_path) {
                 let opf_dir = opf_path.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
                 let mut manifest: HashMap<String, String> = HashMap::new();
                 for tag in opf_xml.split('<') {
@@ -957,23 +960,20 @@ fn convert_epub(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), St
                         if let (Some(id), Some(href)) = (parse_xml_attr(t, "id"), parse_xml_attr(t, "href")) {
                             manifest.insert(id, format!("{opf_dir}{href}"));
                         }
-                    } else if t.starts_with("itemref ") || t.starts_with("itemref\n") {
-                        if let Some(idref) = parse_xml_attr(t, "idref") {
-                            if let Some(p) = manifest.get(&idref) {
+                    } else if (t.starts_with("itemref ") || t.starts_with("itemref\n"))
+                        && let Some(idref) = parse_xml_attr(t, "idref")
+                            && let Some(p) = manifest.get(&idref) {
                                 chapter_paths.push(p.clone());
                             }
-                        }
-                    }
                 }
             }
-        }
     }
 
     if chapter_paths.is_empty() {
         let mut fallback = Vec::new();
         for i in 0..archive.len() {
-            if let Ok(entry) = archive.by_index(i) {
-                if let Ok(raw_name) = entry.name() {
+            if let Ok(entry) = archive.by_index(i)
+                && let Ok(raw_name) = entry.name() {
                     let n = raw_name.to_string();
                     let nl = n.to_ascii_lowercase();
                     if (nl.ends_with(".xhtml") || nl.ends_with(".html") || nl.ends_with(".htm"))
@@ -982,7 +982,6 @@ fn convert_epub(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), St
                         fallback.push(n);
                     }
                 }
-            }
         }
         fallback.sort();
         chapter_paths = fallback;
