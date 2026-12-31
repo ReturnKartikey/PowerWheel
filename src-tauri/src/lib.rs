@@ -36,7 +36,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+
+pub(crate) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn write_or_recover<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(|e| e.into_inner())
+}
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -108,11 +120,10 @@ pub fn open_settings_window(app: &AppHandle, tab: Option<&str>) {
 pub fn open_batch_window(app: &AppHandle, files: Vec<String>) {
     if !files.is_empty() {
         let st = app.state::<AppState>();
-        if app.get_webview_window("batch").is_none() {
-            if let Ok(mut b) = st.batch_initial_files.lock() {
+        if app.get_webview_window("batch").is_none()
+            && let Ok(mut b) = st.batch_initial_files.lock() {
                 *b = files.clone();
             }
-        }
         let _ = app.emit("batch:add-files", &files);
     }
     if let Some(win) = app.get_webview_window("batch") {
@@ -150,9 +161,7 @@ pub fn open_tool_window(app: &AppHandle, tool: ToolID, files: Vec<String>) {
     };
     {
         let st = app.state::<AppState>();
-        st.tool_sessions
-            .lock()
-            .unwrap()
+        lock_or_recover(&st.tool_sessions)
             .insert(session_id.clone(), payload);
     }
 
@@ -198,10 +207,10 @@ pub fn open_tool_window(app: &AppHandle, tool: ToolID, files: Vec<String>) {
 fn ensure_overlay_windows(app: &AppHandle) {
     let wheel_size = app
         .try_state::<AppState>()
-        .map(|st| st.settings.read().unwrap().wheel_size.clamp(280, 560) as f64)
+        .map(|st| read_or_recover(&st.settings).wheel_size.clamp(280, 560) as f64)
         .unwrap_or(380.0);
-    if app.get_webview_window("wheel").is_none() {
-        if let Err(err) = WebviewWindowBuilder::new(app, "wheel", WebviewUrl::App("/?window=wheel".into()))
+    if app.get_webview_window("wheel").is_none()
+        && let Err(err) = WebviewWindowBuilder::new(app, "wheel", WebviewUrl::App("/?window=wheel".into()))
             .title("PowerWheel Overlay")
             .inner_size(wheel_size, wheel_size)
             .decorations(false)
@@ -215,9 +224,8 @@ fn ensure_overlay_windows(app: &AppHandle) {
         {
             updater::log_error("wheel", &format!("failed to create wheel overlay window: {err}"));
         }
-    }
-    if app.get_webview_window("island").is_none() {
-        if let Ok(win) = WebviewWindowBuilder::new(app, "island", WebviewUrl::App("/?window=island".into()))
+    if app.get_webview_window("island").is_none()
+        && let Ok(win) = WebviewWindowBuilder::new(app, "island", WebviewUrl::App("/?window=island".into()))
             .title("PowerWheel Progress")
             .inner_size(470.0, 148.0)
             .decorations(false)
@@ -233,7 +241,6 @@ fn ensure_overlay_windows(app: &AppHandle) {
             drag_monitor::configure_island_win32(&win);
             let _ = win;
         }
-    }
 }
 
 fn pick_files_and_present(app: AppHandle, advanced: bool) {
@@ -257,7 +264,7 @@ fn pick_files_and_present(app: AppHandle, advanced: bool) {
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> AppSettings {
-    state.settings.read().unwrap().clone()
+    read_or_recover(&state.settings).clone()
 }
 
 #[tauri::command]
@@ -273,7 +280,7 @@ fn save_settings(
 ) -> Result<(), String> {
     new_settings.normalize();
     let (prev_autostart, prev_ctx_menu) = {
-        let r = state.settings.read().unwrap();
+        let r = read_or_recover(&state.settings);
         (r.launch_at_login, r.explorer_context_menu)
     };
     if prev_autostart != new_settings.launch_at_login {
@@ -285,21 +292,19 @@ fn save_settings(
             let _ = autolaunch.disable();
         }
     }
-    if prev_ctx_menu != new_settings.explorer_context_menu {
-        if let Err(err) = settings::sync_explorer_context_menu(new_settings.explorer_context_menu) {
+    if prev_ctx_menu != new_settings.explorer_context_menu
+        && let Err(err) = settings::sync_explorer_context_menu(new_settings.explorer_context_menu) {
             updater::log_warn("registry", &format!("failed syncing context menu: {err}"));
         }
-    }
     new_settings.save()?;
     {
-        let mut w = state.settings.write().unwrap();
+        let mut w = write_or_recover(&state.settings);
         *w = new_settings.clone();
     }
-    if !new_settings.show_progress_island {
-        if let Some(win) = app.get_webview_window("island") {
+    if !new_settings.show_progress_island
+        && let Some(win) = app.get_webview_window("island") {
             let _ = win.hide();
         }
-    }
     let _ = app.emit("settings:updated", &new_settings);
     state.runner.emit_update();
     Ok(())
@@ -329,11 +334,11 @@ async fn install_ffmpeg(app: AppHandle, state: State<'_, AppState>) -> Result<St
     .await?;
     let path_str = installed.to_string_lossy().to_string();
     {
-        let mut w = state.settings.write().unwrap();
+        let mut w = write_or_recover(&state.settings);
         w.ffmpeg_path = path_str.clone();
         let _ = w.save();
     }
-    let snapshot = state.settings.read().unwrap().clone();
+    let snapshot = read_or_recover(&state.settings).clone();
     let _ = app.emit("settings:updated", &snapshot);
     Ok(path_str)
 }
@@ -341,7 +346,7 @@ async fn install_ffmpeg(app: AppHandle, state: State<'_, AppState>) -> Result<St
 #[tauri::command]
 async fn check_for_updates(app: AppHandle, state: State<'_, AppState>) -> Result<UpdateCheckResult, String> {
     let ver = app.package_info().version.to_string();
-    let channel = state.settings.read().unwrap().update_channel;
+    let channel = read_or_recover(&state.settings).update_channel;
     let res = updater::check_updates(&ver, channel).await;
     if let Ok(mut guard) = state.cached_update.lock() {
         *guard = Some(res.clone());
@@ -396,14 +401,13 @@ async fn install_update(
 }
 
 fn write_and_open_logs(app: Option<&AppHandle>) -> Result<(), String> {
-    if let Some(handle) = app {
-        if let Some(state) = handle.try_state::<AppState>() {
-            let settings = state.settings.read().unwrap().clone();
+    if let Some(handle) = app
+        && let Some(state) = handle.try_state::<AppState>() {
+            let settings = read_or_recover(&state.settings).clone();
             let last_upd = state.cached_update.lock().ok().and_then(|g| g.clone());
             let ver = handle.package_info().version.to_string();
             let _ = updater::write_diagnostic_report(&ver, &settings, last_upd.as_ref());
         }
-    }
     let p = updater::log_file_path();
     if let Some(dir) = p.parent() {
         let _ = fs::create_dir_all(dir);
@@ -424,7 +428,7 @@ fn open_logs_folder(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn cmd_get_feedback_debug_info(app: AppHandle, state: State<'_, AppState>) -> String {
     let ver = app.package_info().version.to_string();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let ff = ffmpeg::check_health(&cfg.ffmpeg_path);
     let hw: Vec<&str> = ["h264_nvenc", "h264_qsv", "h264_amf", "hevc_nvenc"]
         .into_iter()
@@ -495,8 +499,8 @@ fn list_running_apps() -> Vec<(String, String)> {
                 }
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                if pid != 0 {
-                    if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                if pid != 0
+                    && let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
                         let mut buf = [0u16; MAX_PATH as usize];
                         let mut len = buf.len() as u32;
                         if QueryFullProcessImageNameW(
@@ -537,14 +541,13 @@ fn list_running_apps() -> Vec<(String, String)> {
                         }
                         let _ = windows::Win32::Foundation::CloseHandle(handle);
                     }
-                }
                 true.into()
             }
         }
         unsafe {
             let _ = EnumWindows(Some(cb), LPARAM(&mut map as *mut _ as isize));
         }
-        return map.into_iter().collect();
+        map.into_iter().collect()
     }
     #[cfg(not(windows))]
     vec![]
@@ -565,7 +568,7 @@ async fn cmd_open_batch(app: AppHandle, files: Option<Vec<String>>) {
 
 #[tauri::command]
 fn cmd_take_batch_initial_files(state: State<'_, AppState>) -> Vec<String> {
-    let mut b = state.batch_initial_files.lock().unwrap();
+    let mut b = lock_or_recover(&state.batch_initial_files);
     std::mem::take(&mut *b)
 }
 
@@ -576,13 +579,13 @@ async fn cmd_open_tool(app: AppHandle, tool: ToolID, files: Vec<String>) {
 
 #[tauri::command]
 fn cmd_get_tool_session(state: State<'_, AppState>, session_id: String) -> Option<ToolSessionPayload> {
-    state.tool_sessions.lock().unwrap().get(&session_id).cloned()
+    lock_or_recover(&state.tool_sessions).get(&session_id).cloned()
 }
 
 #[tauri::command]
 async fn cmd_close_tool_window(app: AppHandle, session_id: String) {
     let state = app.state::<AppState>();
-    state.tool_sessions.lock().unwrap().remove(&session_id);
+    lock_or_recover(&state.tool_sessions).remove(&session_id);
     let label = format!("tool-{session_id}");
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.close();
@@ -805,7 +808,7 @@ async fn cmd_run_file_action(
                 Ok("Duplicating files…".into())
             }
             FileActionId::Extract => {
-                let cfg = state.settings.read().unwrap().clone();
+                let cfg = read_or_recover(&state.settings).clone();
                 for src in valid {
                     let base = stripped_base_name(&file_name(&src));
                     let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
@@ -825,7 +828,7 @@ async fn cmd_run_file_action(
                 Ok("Extracting archive(s)…".into())
             }
             FileActionId::Zip => {
-                let cfg = state.settings.read().unwrap().clone();
+                let cfg = read_or_recover(&state.settings).clone();
                 let first = valid[0].clone();
                 let out_dir = cfg.output_location.resolve_dir(&first, &cfg.custom_output_dir);
                 let base = if valid.len() == 1 {
@@ -858,7 +861,7 @@ async fn cmd_run_file_action(
                 Ok("Creating ZIP archive…".into())
             }
             FileActionId::SevenZ | FileActionId::TarGz => {
-                let cfg = state.settings.read().unwrap().clone();
+                let cfg = read_or_recover(&state.settings).clone();
                 let (ext, label) = if action == FileActionId::SevenZ {
                     ("7z", "7Z")
                 } else {
@@ -932,7 +935,7 @@ async fn cmd_load_image_preview(
     path: String,
     max_edge: Option<u32>,
 ) -> Result<ImagePreviewPayload, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let p = PathBuf::from(&path);
         let full = image_engine::load_image(&p, None, &ff)?;
@@ -962,7 +965,7 @@ async fn cmd_render_photo_adjustments_preview(
     max_edge: u32,
     adjustments: PhotoAdjustments,
 ) -> Result<String, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let img = image_engine::load_image(Path::new(&path), Some(max_edge), &ff)?;
         let out = image_ops::adjust_image(&img, &adjustments);
@@ -979,7 +982,7 @@ async fn cmd_render_photo_redactions_preview(
     max_edge: u32,
     redactions: Vec<RedactionBox>,
 ) -> Result<String, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let img = image_engine::load_image(Path::new(&path), Some(max_edge), &ff)?;
         let out = image_ops::redact_image(&img, &redactions);
@@ -996,7 +999,7 @@ async fn cmd_render_framed_preview(
     max_edge: u32,
     mut options: FrameOptions,
 ) -> Result<String, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let orig = image_engine::load_image(Path::new(&path), None, &ff)?;
         let preview = image_engine::load_image(Path::new(&path), Some(max_edge), &ff)?;
@@ -1017,7 +1020,7 @@ async fn cmd_render_collage_preview(
     paths: Vec<String>,
     mut options: CollageOptions,
 ) -> Result<String, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let mut imgs = Vec::new();
         for p in paths {
@@ -1043,7 +1046,7 @@ async fn cmd_render_collage_preview(
 
 #[tauri::command]
 async fn cmd_probe_media(state: State<'_, AppState>, path: String) -> Result<MediaInfoData, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(video_ops::probe_media_info(Path::new(&path), &ff)))
         .await
         .map_err(|e| e.to_string())?
@@ -1055,7 +1058,7 @@ async fn cmd_get_audio_waveform(
     path: String,
     buckets: usize,
 ) -> Result<Vec<f32>, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(audio_ops::waveform_buckets(Path::new(&path), buckets, &ff)))
         .await
         .map_err(|e| e.to_string())?
@@ -1066,7 +1069,7 @@ async fn cmd_detect_audio_silence(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Option<(f64, f64)>, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(audio_ops::detect_silence(Path::new(&path), 0.01, &ff)))
         .await
         .map_err(|e| e.to_string())?
@@ -1077,7 +1080,7 @@ async fn cmd_measure_audio_loudness(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<Option<LoudnessStats>, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(audio_ops::measure_loudness(Path::new(&path), &ff)))
         .await
         .map_err(|e| e.to_string())?
@@ -1090,14 +1093,13 @@ async fn cmd_video_snapshot_preview(
     seconds: f64,
     max_edge: Option<u32>,
 ) -> Result<String, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || {
         let mut img = video_ops::snapshot(Path::new(&path), seconds, &ff)?;
-        if let Some(m) = max_edge {
-            if img.width().max(img.height()) > m {
+        if let Some(m) = max_edge
+            && img.width().max(img.height()) > m {
                 img = img.resize(m, m, image::imageops::FilterType::Triangle);
             }
-        }
         encode_png_data_url(&img)
     })
     .await
@@ -1137,7 +1139,7 @@ async fn cmd_get_pdf_page_count(path: String) -> Result<usize, String> {
 
 #[tauri::command]
 async fn cmd_get_metadata(state: State<'_, AppState>, path: String) -> Result<Vec<MetadataField>, String> {
-    let ff = state.settings.read().unwrap().ffmpeg_path.clone();
+    let ff = read_or_recover(&state.settings).ffmpeg_path.clone();
     tokio::task::spawn_blocking(move || Ok(metadata_ops::read_metadata(Path::new(&path), &ff)))
         .await
         .map_err(|e| e.to_string())?
@@ -1171,7 +1173,7 @@ async fn cmd_run_shift_subtitles(
     strip_formatting: bool,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let suffix = if offset_ms == 0 && strip_formatting {
         "cleaned".to_string()
     } else if offset_ms >= 0 {
@@ -1210,7 +1212,7 @@ async fn cmd_run_merge_subtitles(app: AppHandle, files: Vec<String>) {
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let second = PathBuf::from(&files[1]);
     let fmt = FileFormat::detect(&first).unwrap_or(FileFormat::Srt);
@@ -1232,7 +1234,7 @@ async fn cmd_run_merge_subtitles(app: AppHandle, files: Vec<String>) {
 #[tauri::command]
 async fn cmd_run_utf8_subtitles(app: AppHandle, files: Vec<String>) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     for raw in files {
         let src = PathBuf::from(&raw);
         let Some(fmt) = FileFormat::detect(&src) else { continue };
@@ -1255,7 +1257,7 @@ async fn cmd_run_utf8_subtitles(app: AppHandle, files: Vec<String>) {
 #[tauri::command]
 async fn cmd_run_mute_video(app: AppHandle, files: Vec<String>) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     for raw in files {
         let src = PathBuf::from(&raw);
         let ext = src
@@ -1283,7 +1285,7 @@ async fn cmd_run_mute_video(app: AppHandle, files: Vec<String>) {
 #[tauri::command]
 async fn cmd_run_rotate_video(app: AppHandle, files: Vec<String>, degrees: i32) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     for raw in files {
         let src = PathBuf::from(&raw);
         let ext = src
@@ -1315,7 +1317,7 @@ async fn cmd_run_join_audio(app: AppHandle, files: Vec<String>) {
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let fmt = FileFormat::detect(&first).unwrap_or(FileFormat::M4a);
     let dest = make_tool_dest(&cfg, &first, "joined", fmt.file_extension());
@@ -1344,7 +1346,7 @@ async fn cmd_run_fade_audio(
     duration: f64,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let fmt = FileFormat::detect(&src).unwrap_or(FileFormat::M4a);
     let dest = make_tool_dest(&cfg, &src, "faded", fmt.file_extension());
@@ -1382,7 +1384,7 @@ async fn cmd_run_compress(
     target_bytes: Option<u64>,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let pdf_dpi = cfg.pdf_compression_dpi as f32;
     for raw in files {
         let src = PathBuf::from(&raw);
@@ -1426,7 +1428,7 @@ async fn cmd_run_edit_metadata(
     remove_sensitive: bool,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     for raw in files {
         let src = PathBuf::from(&raw);
         let suffix = if remove_all { "clean" } else { "edited" };
@@ -1463,7 +1465,7 @@ async fn cmd_run_edit_metadata(
 #[tauri::command]
 async fn cmd_run_edit_image(app: AppHandle, file: String, adjustments: PhotoAdjustments) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_fmt = image_tool_output_format(&src);
     let dest = make_tool_dest(&cfg, &src, "edited", out_fmt.file_extension());
@@ -1488,7 +1490,7 @@ async fn cmd_run_edit_image(app: AppHandle, file: String, adjustments: PhotoAdju
 #[tauri::command]
 async fn cmd_run_frame_image(app: AppHandle, file: String, options: FrameOptions) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let opaque_bg = options.background_kind == "color";
     let out_fmt = if opaque_bg { image_tool_output_format(&src) } else { FileFormat::Png };
@@ -1521,7 +1523,7 @@ async fn cmd_run_crop_image(
     height: u32,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_fmt = image_tool_output_format(&src);
     let dest = make_tool_dest(&cfg, &src, "cropped", out_fmt.file_extension());
@@ -1545,7 +1547,7 @@ async fn cmd_run_crop_image(
 #[tauri::command]
 async fn cmd_run_redact_image(app: AppHandle, file: String, redactions: Vec<RedactionBox>) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_fmt = image_tool_output_format(&src);
     let dest = make_tool_dest(&cfg, &src, "redacted", out_fmt.file_extension());
@@ -1578,7 +1580,7 @@ async fn cmd_run_resize_image(
     lock_aspect: bool,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let total = files.len();
     let detail = format!("{total} image{}", if total == 1 { "" } else { "s" });
     state.runner.enqueue(
@@ -1613,7 +1615,7 @@ async fn cmd_run_rotate_image(
     flip_v: bool,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let total = files.len();
     let detail = format!("{total} image{}", if total == 1 { "" } else { "s" });
     state.runner.enqueue(
@@ -1645,7 +1647,7 @@ async fn cmd_run_create_pdf(app: AppHandle, files: Vec<String>, page_mode: Strin
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let suffix = if files.len() > 1 { "combined" } else { "" };
     let dest = make_tool_dest(&cfg, &first, suffix, "pdf");
@@ -1681,7 +1683,7 @@ async fn cmd_run_create_collage(app: AppHandle, files: Vec<String>, options: Col
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let dest = make_tool_dest(&cfg, &first, "collage", "jpg");
     let detail = format!("{} images", files.len());
@@ -1709,7 +1711,7 @@ async fn cmd_run_create_collage(app: AppHandle, files: Vec<String>, options: Col
 #[tauri::command]
 async fn cmd_run_trim_video(app: AppHandle, file: String, start: f64, end: f64) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
     let dest = make_tool_dest(&cfg, &src, "trimmed", ext);
@@ -1747,7 +1749,7 @@ async fn cmd_run_crop_video(
     out_height: Option<u32>,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let dest = make_tool_dest(&cfg, &src, "cropped", "mp4");
     let detail = file_name(&src);
@@ -1784,7 +1786,7 @@ async fn cmd_run_video_speed(
     preserve_pitch: bool,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let clean_factor = format!("{factor:.2}")
         .trim_end_matches('0')
@@ -1824,7 +1826,7 @@ async fn cmd_run_join_videos(app: AppHandle, files: Vec<String>) {
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let dest = make_tool_dest(&cfg, &first, "joined", "mp4");
     let detail = format!("{} videos", files.len());
@@ -1859,7 +1861,7 @@ async fn cmd_run_video_snapshots(
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
     let base = stripped_base_name(&file_name(&src));
@@ -1894,7 +1896,7 @@ async fn cmd_run_split_video(
     duration: f64,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
     let base = stripped_base_name(&file_name(&src));
@@ -1922,7 +1924,7 @@ async fn cmd_run_split_video(
 #[tauri::command]
 async fn cmd_run_redact_video(app: AppHandle, file: String, redactions: Vec<RedactionBox>) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let dest = make_tool_dest(&cfg, &src, "redacted", "mp4");
     let detail = file_name(&src);
@@ -1955,7 +1957,7 @@ async fn cmd_run_normalize_audio(
     true_peak: f64,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let total = files.len();
     let detail = format!("{total} file{}", if total == 1 { "" } else { "s" });
     state.runner.enqueue(
@@ -1999,7 +2001,7 @@ async fn cmd_run_audio_visualizer(
     image_path: Option<String>,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let dest = make_tool_dest(&cfg, &src, "visualizer", "mp4");
     let detail = file_name(&src);
@@ -2030,7 +2032,7 @@ async fn cmd_run_audio_visualizer(
 #[tauri::command]
 async fn cmd_run_trim_audio(app: AppHandle, file: String, start: f64, end: f64) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let fmt = audio_ops::output_format(&src);
     let dest = make_tool_dest(&cfg, &src, "trimmed", fmt.file_extension());
@@ -2065,7 +2067,7 @@ async fn cmd_run_audio_channels(
     right_gain: f64,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let fmt = audio_ops::output_format(&src);
     let suffix = if matches!(mode, ChannelMode::Mono) { "mono" } else { "channels" };
@@ -2101,7 +2103,7 @@ async fn cmd_run_bleep_audio(
     frequency: f64,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let fmt = audio_ops::output_format(&src);
     let dest = make_tool_dest(&cfg, &src, "bleeped", fmt.file_extension());
@@ -2133,7 +2135,7 @@ async fn cmd_run_merge_pdf(app: AppHandle, files: Vec<String>) {
         return;
     }
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let first = PathBuf::from(&files[0]);
     let dest = make_tool_dest(&cfg, &first, "merged", "pdf");
     let all_pdfs = files
@@ -2161,7 +2163,7 @@ async fn cmd_run_merge_pdf(app: AppHandle, files: Vec<String>) {
 #[tauri::command]
 async fn cmd_run_organize_pdf(app: AppHandle, pages: Vec<PdfPageRef>, primary_file: String) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&primary_file);
     let dest = make_tool_dest(&cfg, &src, "organized", "pdf");
     let detail = file_name(&src);
@@ -2187,7 +2189,7 @@ async fn cmd_run_split_pdf(
     ranges: String,
 ) {
     let state = app.state::<AppState>();
-    let cfg = state.settings.read().unwrap().clone();
+    let cfg = read_or_recover(&state.settings).clone();
     let src = PathBuf::from(&file);
     let out_dir = cfg.output_location.resolve_dir(&src, &cfg.custom_output_dir);
     let base = stripped_base_name(&file_name(&src));
@@ -2329,10 +2331,10 @@ pub fn run() {
                 cached_update: cached_update.clone(),
             });
 
-            if settings.read().unwrap().auto_check_updates {
+            if read_or_recover(&settings).auto_check_updates {
                 let upd_handle = handle.clone();
                 let upd_cache = cached_update.clone();
-                let upd_channel = settings.read().unwrap().update_channel;
+                let upd_channel = read_or_recover(&settings).update_channel;
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                     let ver = upd_handle.package_info().version.to_string();
@@ -2371,7 +2373,9 @@ pub fn run() {
 
             let tray_icon_bytes = include_bytes!("../icons/tray.png");
             let tray_img = tauri::image::Image::from_bytes(tray_icon_bytes)
-                .unwrap_or_else(|_| handle.default_window_icon().unwrap().clone());
+                .ok()
+                .or_else(|| handle.default_window_icon().cloned())
+                .ok_or_else(|| tauri::Error::AssetNotFound("tray icon missing".into()))?;
 
             let _tray = TrayIconBuilder::with_id("main-tray")
                 .icon(tray_img)
@@ -2396,7 +2400,7 @@ pub fn run() {
                         let app_c = app.clone();
                         tauri::async_runtime::spawn(async move {
                             let ver = app_c.package_info().version.to_string();
-                            let channel = app_c.state::<AppState>().settings.read().unwrap().update_channel;
+                            let channel = read_or_recover(&app_c.state::<AppState>().settings).update_channel;
                             let info = updater::check_updates(&ver, channel).await;
                             if info.latest_version.is_some() && !info.release_url.is_empty() {
                                 use tauri_plugin_opener::OpenerExt;
@@ -2435,7 +2439,7 @@ pub fn run() {
                 .build(&handle)?;
 
             // Reconcile Explorer right-click context menu & startup flags
-            let ctx_enabled = settings.read().unwrap().explorer_context_menu;
+            let ctx_enabled = read_or_recover(&settings).explorer_context_menu;
             if let Err(err) = settings::sync_explorer_context_menu(ctx_enabled) {
                 updater::log_warn("registry", &format!("startup context menu sync failed: {err}"));
             }
@@ -2451,7 +2455,7 @@ pub fn run() {
                 .windows(2)
                 .find(|w| w[0] == "--tab")
                 .map(|w| w[1].clone());
-            let pref_background = settings.read().unwrap().start_minimized_to_tray;
+            let pref_background = read_or_recover(&settings).start_minimized_to_tray;
             let background = cli_background || pref_background;
             let raw_cli_paths: Vec<PathBuf> = args
                 .iter()
@@ -2497,7 +2501,7 @@ pub fn run() {
                         let min_to_tray = window
                             .app_handle()
                             .try_state::<AppState>()
-                            .map(|st| st.settings.read().unwrap().minimize_to_tray_on_close)
+                            .map(|st| read_or_recover(&st.settings).minimize_to_tray_on_close)
                             .unwrap_or(true);
                         if min_to_tray {
                             api.prevent_close();
@@ -2528,18 +2532,16 @@ pub fn run() {
                     } else if label == "island" {
                         api.prevent_close();
                         let _ = window.hide();
-                    } else if let Some(sid) = label.strip_prefix("tool-") {
-                        if let Some(st) = window.app_handle().try_state::<AppState>() {
-                            st.tool_sessions.lock().unwrap().remove(sid);
+                    } else if let Some(sid) = label.strip_prefix("tool-")
+                        && let Some(st) = window.app_handle().try_state::<AppState>() {
+                            lock_or_recover(&st.tool_sessions).remove(sid);
                         }
-                    }
                 }
                 WindowEvent::Focused(false) if label == "wheel" => {
-                    if let Some(st) = window.app_handle().try_state::<AppState>() {
-                        if st.wheel.can_auto_dismiss_on_blur() {
+                    if let Some(st) = window.app_handle().try_state::<AppState>()
+                        && st.wheel.can_auto_dismiss_on_blur() {
                             st.wheel.hide();
                         }
-                    }
                 }
                 WindowEvent::DragDrop(drop_ev) if label == "wheel" => {
                     if let Some(st) = window.app_handle().try_state::<AppState>() {
@@ -2683,10 +2685,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-                if code.is_none() {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event
+                && code.is_none() {
                     api.prevent_exit();
                 }
-            }
         });
 }
