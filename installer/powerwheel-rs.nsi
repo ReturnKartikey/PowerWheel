@@ -6,7 +6,10 @@ Unicode True
 ManifestDPIAware true
 
 !ifndef APP_VERSION
-  !define APP_VERSION "2.0.0"
+  !define APP_VERSION "2.0.0-beta.1"
+!endif
+!ifndef APP_NUMERIC_VERSION
+  !define APP_NUMERIC_VERSION "2.0.0.0"
 !endif
 
 !define APP_NAME "PowerWheel RS"
@@ -30,6 +33,14 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 BrandingText "${APP_NAME} v${APP_VERSION} — Pure Rust (No WebView2)"
+
+VIProductVersion "${APP_NUMERIC_VERSION}"
+VIAddVersionKey "ProductName" "${APP_NAME}"
+VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
+VIAddVersionKey "FileDescription" "${APP_NAME} Setup (Pure Rust)"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ReturnKartikey (GPL-3.0-only)"
 
 ; Modern UI 2
 !include "MUI2.nsh"
