@@ -34,16 +34,14 @@ pub fn probe_media_info(path: &Path, ffmpeg_path: &str) -> MediaInfoData {
         return info;
     };
     if let Some(fmt) = json.get("format") {
-        if let Some(dur) = fmt.get("duration").and_then(|v| v.as_str()).and_then(|s| s.parse::<f64>().ok()) {
-            if dur.is_finite() {
+        if let Some(dur) = fmt.get("duration").and_then(|v| v.as_str()).and_then(|s| s.parse::<f64>().ok())
+            && dur.is_finite() {
                 info.duration = dur;
             }
-        }
-        if let Some(br) = fmt.get("bit_rate").and_then(|v| v.as_str()).and_then(|s| s.parse::<f64>().ok()) {
-            if br.is_finite() {
+        if let Some(br) = fmt.get("bit_rate").and_then(|v| v.as_str()).and_then(|s| s.parse::<f64>().ok())
+            && br.is_finite() {
                 info.estimated_bitrate = br;
             }
-        }
     }
     if let Some(streams) = json.get("streams").and_then(|v| v.as_array()) {
         for s in streams {
@@ -52,15 +50,14 @@ pub fn probe_media_info(path: &Path, ffmpeg_path: &str) -> MediaInfoData {
                     info.has_video = true;
                     info.width = s.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
                     info.height = s.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    if let Some(rate) = s.get("r_frame_rate").and_then(|v| v.as_str()) {
-                        if let Some((num, den)) = rate.split_once('/') {
+                    if let Some(rate) = s.get("r_frame_rate").and_then(|v| v.as_str())
+                        && let Some((num, den)) = rate.split_once('/') {
                             let n: f64 = num.parse().unwrap_or(0.0);
                             let d: f64 = den.parse().unwrap_or(1.0);
                             if d > 0.0 {
                                 info.frame_rate = n / d;
                             }
                         }
-                    }
                 }
                 Some("audio") if !info.has_audio => {
                     info.has_audio = true;
@@ -533,8 +530,8 @@ pub fn compress_with_accel(
     let info = probe_media_info(source, ffmpeg_path);
     let out_fmt = FileFormat::detect(destination).unwrap_or(FileFormat::Mp4);
 
-    if let Some(tb) = target_bytes {
-        if info.duration > 0.0 {
+    if let Some(tb) = target_bytes
+        && info.duration > 0.0 {
             let total_bits = (tb as f64) * 8.0 * 0.94;
             let audio_bits = (preset.audio_bitrate().min(128_000)) as f64;
             let video_bits = (total_bits / info.duration - audio_bits).max(150_000.0) as u32;
@@ -556,7 +553,6 @@ pub fn compress_with_accel(
                 on_progress,
             );
         }
-    }
 
     let base_br = if info.estimated_bitrate > 0.0 {
         info.estimated_bitrate
