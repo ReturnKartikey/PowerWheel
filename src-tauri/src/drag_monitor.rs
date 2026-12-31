@@ -35,20 +35,17 @@ where
     let mut rem_opts: Vec<Option<T>> = items.into_iter().map(Some).collect();
     for pin in pinned {
         for slot in rem_opts.iter_mut() {
-            if let Some(item) = slot.as_ref() {
-                if key_fn(item) == pin.as_str() {
+            if let Some(item) = slot.as_ref()
+                && key_fn(item) == pin.as_str() {
                     if let Some(taken) = slot.take() {
                         out.push(taken);
                     }
                     break;
                 }
-            }
         }
     }
-    for slot in rem_opts {
-        if let Some(item) = slot {
-            out.push(item);
-        }
+    for item in rem_opts.into_iter().flatten() {
+        out.push(item);
     }
     out
 }
@@ -286,11 +283,10 @@ impl WheelController {
                 (true, hide)
             }
         };
-        if should_hide {
-            if let Some(win) = self.app.get_webview_window("wheel") {
+        if should_hide
+            && let Some(win) = self.app.get_webview_window("wheel") {
                 let _ = win.hide();
             }
-        }
         if changed {
             self.emit();
         }
@@ -723,7 +719,7 @@ fn compute_wheel_items(
         return (ordered, "No tools enabled for this selection".into(), empty_detail);
     }
 
-    let has_pdf = formats.iter().any(|f| *f == FileFormat::Pdf);
+    let has_pdf = formats.contains(&FileFormat::Pdf);
     let has_image = formats
         .iter()
         .any(|f| f.category() == crate::models::FormatCategory::Image);
@@ -811,8 +807,8 @@ fn clamp_wheel_origin_physical(app: &AppHandle, cx: i32, cy: i32, wheel_size: f6
             }
         }
     }
-    if let Some(win) = app.get_webview_window("wheel") {
-        if let Ok(Some(mon)) = win.primary_monitor() {
+    if let Some(win) = app.get_webview_window("wheel")
+        && let Ok(Some(mon)) = win.primary_monitor() {
             let scale = mon.scale_factor().max(0.5);
             let pos = mon.position();
             let size = mon.size();
@@ -827,7 +823,6 @@ fn clamp_wheel_origin_physical(app: &AppHandle, cx: i32, cy: i32, wheel_size: f6
                 scale,
             );
         }
-    }
     let half = (wheel_size * 0.5).round() as i32;
     (cx - half, cy - half, 1.0)
 }
@@ -1040,8 +1035,8 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                     GetWindowThreadProcessId(fg, Some(&mut pid));
                 }
                 press_excluded = false;
-                if pid != 0 && !cached_excluded.is_empty() {
-                    if let Ok(proc_handle) =
+                if pid != 0 && !cached_excluded.is_empty()
+                    && let Ok(proc_handle) =
                         unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
                     {
                         let mut exe_buf = [0u16; MAX_PATH as usize];
@@ -1062,7 +1057,6 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                         }
                         let _ = unsafe { windows::Win32::Foundation::CloseHandle(proc_handle) };
                     }
-                }
             }
 
             if press_excluded || handled {
@@ -1097,11 +1091,10 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 if b.alt && !alt {
                     return None;
                 }
-                if let Some(vk) = b.vk {
-                    if !held(vk as i32) {
+                if let Some(vk) = b.vk
+                    && !held(vk as i32) {
                         return None;
                     }
-                }
                 let exact_bonus = if b.ctrl == ctrl && b.shift == shift && b.alt == alt { 10 } else { 0 };
                 Some(exact_bonus + b.specificity())
             };
@@ -1112,12 +1105,11 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                 (&hotkeys.convert, false),
                 (&hotkeys.tools, true),
             ] {
-                if let Some(sc) = score_binding(binding) {
-                    if sc > best_score {
+                if let Some(sc) = score_binding(binding)
+                    && sc > best_score {
                         best_score = sc;
                         matched_mode = Some(adv);
                     }
-                }
             }
 
             let advanced_mode = matched_mode.unwrap_or(false);
@@ -1185,8 +1177,8 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                     });
                 }
 
-                if let Some(ref files) = cached_files {
-                    if !files.is_empty() {
+                if let Some(ref files) = cached_files
+                    && !files.is_empty() {
                         let open_mode = wants_open.unwrap_or(false);
                         latched_mode = Some(open_mode);
                         pending_press_mode = None;
@@ -1197,7 +1189,6 @@ pub fn start_drag_monitor(_app: AppHandle, settings: Arc<RwLock<AppSettings>>, w
                             open_mode,
                         );
                     }
-                }
             }
             prev_trigger_down = any_trigger;
         }
@@ -1224,10 +1215,10 @@ fn query_explorer_selection(
             let sw: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).ok()?;
             if is_desktop {
                 let mut hwnd_out = 0i32;
-                let mut loc = windows::Win32::System::Variant::VARIANT::from(0i32);
-                let mut root = windows::Win32::System::Variant::VARIANT::default();
+                let loc = windows::Win32::System::Variant::VARIANT::from(0i32);
+                let root = windows::Win32::System::Variant::VARIANT::default();
                 let disp = sw
-                    .FindWindowSW(&mut loc, &mut root, SWC_DESKTOP, &mut hwnd_out, SWFO_NEEDDISPATCH)
+                    .FindWindowSW(&loc, &root, SWC_DESKTOP, &mut hwnd_out, SWFO_NEEDDISPATCH)
                     .ok()?;
                 let sp: IServiceProvider = windows::core::Interface::cast(&disp).ok()?;
                 let browser: IShellBrowser = sp
