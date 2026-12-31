@@ -6,20 +6,13 @@ use crate::paths::{file_name, validate_source_file, MAX_BATCH_FILES, MAX_INPUT_B
 use crate::platform::win32_util::{cursor_physical_pos, monitor_at_point};
 use crate::settings::{AppSettings, WheelStyle};
 use crate::ui::icons::svg_icon_elements;
+use crate::{lock_or_recover, read_or_recover};
 use std::f64::consts::PI;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_WHEEL_SIZE: f64 = 380.0;
-
-fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn read_or_recover<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    lock.read().unwrap_or_else(|e| e.into_inner())
-}
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -510,7 +503,7 @@ impl WheelController {
         #[cfg(windows)]
         {
             let (tx, rx) = std::sync::mpsc::channel::<OverlayMsg>();
-            *controller.hwnd_tx.lock().unwrap() = Some(tx);
+            *lock_or_recover(&controller.hwnd_tx) = Some(tx);
             let ctrl_thread = controller.clone();
             std::thread::Builder::new()
                 .name("powerwheel-wheel-wnd".into())
@@ -1070,7 +1063,7 @@ fn win32_wheel_thread(ctrl: WheelController, rx: std::sync::mpsc::Receiver<Overl
     };
 
     static CTRL_PTR: Mutex<Option<WheelController>> = Mutex::new(None);
-    *CTRL_PTR.lock().unwrap() = Some(ctrl.clone());
+    *lock_or_recover(&CTRL_PTR) = Some(ctrl.clone());
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -1340,5 +1333,44 @@ fn win32_wheel_thread(ctrl: WheelController, rx: std::sync::mpsc::Receiver<Overl
         } else {
             std::thread::sleep(Duration::from_millis(16));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wedge_hit_test_scales_with_wheel_size() {
+        for size in [280.0, 380.0, 560.0] {
+            let ratio = size / DEFAULT_WHEEL_SIZE;
+            // Dead center hits no wedge
+            assert_eq!(wedge_index_at_size(0.0, 0.0, 6, size), None);
+            // Far outside hits no wedge
+            assert_eq!(wedge_index_at_size(200.0 * ratio, 0.0, 6, size), None);
+            // Top center hits index 0 (wedge centered at -PI/2)
+            assert_eq!(wedge_index_at_size(0.0, -110.0 * ratio, 6, size), Some(0));
+            // Bottom center hits index 3 for 6 wedges
+            assert_eq!(wedge_index_at_size(0.0, 110.0 * ratio, 6, size), Some(3));
+        }
+    }
+
+    #[test]
+    fn apply_wheel_order_respects_custom_order() {
+        let candidates = vec![
+            FileFormat::Png,
+            FileFormat::Jpg,
+            FileFormat::Webp,
+            FileFormat::Avif,
+        ];
+        let pinned = vec![
+            FileFormat::Webp.key().to_string(),
+            FileFormat::Png.key().to_string(),
+        ];
+        let ordered = apply_wheel_order(candidates, &pinned, |f| f.key());
+        assert_eq!(
+            ordered,
+            vec![FileFormat::Webp, FileFormat::Png, FileFormat::Jpg, FileFormat::Avif]
+        );
     }
 }
