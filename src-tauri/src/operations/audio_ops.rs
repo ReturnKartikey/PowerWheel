@@ -87,7 +87,7 @@ fn decode_pcm_8k_mono(source: &Path, ffmpeg_path: &str) -> Option<Vec<i16>> {
     }
     let samples = out
         .stdout
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| i16::from_le_bytes([c[0], c[1]]))
         .collect();
     Some(samples)
@@ -379,12 +379,11 @@ pub fn compress(
 ) -> Result<(), String> {
     let duration = ffmpeg::probe_duration(ffmpeg_path, source).unwrap_or(0.0);
     let mut bitrate = preset.audio_bitrate();
-    if let Some(tb) = target_bytes {
-        if duration > 0.0 {
+    if let Some(tb) = target_bytes
+        && duration > 0.0 {
             let calc = ((tb as f64) * 8.0 * 0.96 / duration).round() as u32;
             bitrate = calc.clamp(32_000, 320_000);
         }
-    }
     let out_fmt = match FileFormat::detect(destination) {
         Some(f) => f,
         None => FileFormat::M4a,
