@@ -663,7 +663,7 @@ impl ToolID {
             && formats
                 .iter()
                 .all(|f| *f == FileFormat::Pdf || f.category() == FormatCategory::Image)
-            && formats.iter().any(|f| *f == FileFormat::Pdf)
+            && formats.contains(&FileFormat::Pdf)
         {
             return true;
         }
@@ -671,15 +671,16 @@ impl ToolID {
         if categories.len() != 1 {
             return false;
         }
-        let category = *categories.iter().next().unwrap();
+        let Some(&category) = categories.iter().next() else {
+            return false;
+        };
         if !self.supports_category(category) {
             return false;
         }
-        if category == FormatCategory::Document {
-            if !formats.iter().all(|f| *f == FileFormat::Pdf) {
+        if category == FormatCategory::Document
+            && !formats.iter().all(|f| *f == FileFormat::Pdf) {
                 return false;
             }
-        }
         if category == FormatCategory::Video
             && formats.contains(&FileFormat::Gif)
             && !matches!(
