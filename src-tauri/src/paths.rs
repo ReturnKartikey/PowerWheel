@@ -121,11 +121,10 @@ pub fn stripped_base_name(file_name: &str) -> String {
     if lower.ends_with(".tgz") && file_name.len() > 4 {
         return file_name[..file_name.len() - 4].to_string();
     }
-    if let Some(dot) = file_name.rfind('.') {
-        if dot > 0 {
+    if let Some(dot) = file_name.rfind('.')
+        && dot > 0 {
             return file_name[..dot].to_string();
         }
-    }
     file_name.to_string()
 }
 
@@ -208,14 +207,13 @@ pub fn expand_dropped_paths(raw_paths: &[PathBuf], max_files: usize) -> Vec<Stri
             }
             if meta.is_dir() {
                 walk_dir(&p, depth + 1, max_files, seen, out);
-            } else if meta.is_file() && FileFormat::detect(&p).is_some() {
-                if let Ok(valid) = validate_source_file(&p, MAX_INPUT_BYTES) {
+            } else if meta.is_file() && FileFormat::detect(&p).is_some()
+                && let Ok(valid) = validate_source_file(&p, MAX_INPUT_BYTES) {
                     let s = valid.to_string_lossy().to_string();
                     if seen.insert(s.clone()) {
                         out.push(s);
                     }
                 }
-            }
         }
     }
 
@@ -223,12 +221,11 @@ pub fn expand_dropped_paths(raw_paths: &[PathBuf], max_files: usize) -> Vec<Stri
         if out.len() >= max_files {
             break;
         }
-        if let Ok(meta) = fs::symlink_metadata(p) {
-            if meta.is_dir() && !meta.file_type().is_symlink() && !is_blocked_reparse_point(p, &meta) {
+        if let Ok(meta) = fs::symlink_metadata(p)
+            && meta.is_dir() && !meta.file_type().is_symlink() && !is_blocked_reparse_point(p, &meta) {
                 walk_dir(p, 0, max_files, &mut seen, &mut out);
                 continue;
             }
-        }
         let s = p.to_string_lossy().to_string();
         if seen.insert(s.clone()) {
             out.push(s);
