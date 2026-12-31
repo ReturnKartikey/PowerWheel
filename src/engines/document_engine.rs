@@ -79,14 +79,16 @@ pub fn write_text_pdf(text: &str, destination: &Path) -> Result<(), String> {
 
     let mut pages: Vec<Vec<String>> = vec![Vec::new()];
     for section in text.split(PAGE_BREAK) {
-        if !pages.last().unwrap().is_empty() {
+        if pages.last().is_some_and(|p| !p.is_empty()) {
             pages.push(Vec::new());
         }
         for line in wrap_text_lines(section, max_chars) {
-            if pages.last().unwrap().len() >= lines_per_page {
+            if pages.last().is_none_or(|p| p.len() >= lines_per_page) {
                 pages.push(Vec::new());
             }
-            pages.last_mut().unwrap().push(line);
+            if let Some(last) = pages.last_mut() {
+                last.push(line);
+            }
         }
     }
     if pages.len() > 200 {
@@ -182,7 +184,7 @@ pub fn render_text_to_image(text: &str) -> Result<image::DynamicImage, String> {
     let max_chars = ((PAGE_W - MARGIN * 2.0) / (FONT_SIZE * 0.52)).floor() as usize;
     let lines = wrap_text_lines(text, max_chars);
     let lines_per_page = (((page_h as f32 - margin_px * 2.0) / leading_px).floor() as usize).max(1);
-    let page_count = lines.len().div_ceil(lines_per_page).max(1).min(20);
+    let page_count = lines.len().div_ceil(lines_per_page).clamp(1, 20);
 
     let total_h = page_h * page_count as u32;
     image_engine::validate_dimensions(page_w, total_h)?;
@@ -427,7 +429,9 @@ fn write_styled_pdf(styled: &[StyledLine], destination: &Path) -> Result<(), Str
             } else {
                 line
             };
-            let ops = page_contents.last_mut().unwrap();
+            let Some(ops) = page_contents.last_mut() else {
+                continue;
+            };
             ops.push(Operation::new("BT", vec![]));
             ops.push(Operation::new("Tf", vec![Object::Name(font_name.to_vec()), (font_sz as f32).into()]));
             ops.push(Operation::new("Td", vec![((MARGIN + indent) as f32).into(), (y as f32).into()]));
@@ -781,13 +785,13 @@ fn rows_to_table_pdf(rows: &[Vec<String>], dest: &Path) -> Result<(), String> {
     let mut styled = Vec::new();
     for (idx, r) in rows.iter().take(1500).enumerate() {
         let mut line = String::new();
-        for c in 0..col_count {
+        for (c, &width) in widths.iter().enumerate().take(col_count) {
             if c > 0 {
                 line.push_str(" | ");
             }
             let val = r.get(c).map(String::as_str).unwrap_or("");
-            let trunc: String = val.chars().take(widths[c]).collect();
-            line.push_str(&format!("{:<width$}", trunc, width = widths[c]));
+            let trunc: String = val.chars().take(width).collect();
+            line.push_str(&format!("{:<width$}", trunc, width = width));
         }
         styled.push(StyledLine {
             kind: StyledLineKind::Code,
