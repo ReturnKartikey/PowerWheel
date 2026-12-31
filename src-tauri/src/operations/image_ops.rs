@@ -540,7 +540,7 @@ pub fn create_collage(images: &[DynamicImage], opts: &CollageOptions) -> Result<
     let frames = collage_frames(images.len(), opts);
     let rad = opts.corner_radius as f32;
 
-    for (img, (fx, fy, fw, fh)) in images.iter().zip(frames.into_iter()) {
+    for (img, (fx, fy, fw, fh)) in images.iter().zip(frames) {
         let tw = fw.round().max(1.0) as u32;
         let th = fh.round().max(1.0) as u32;
         let scale = (tw as f64 / img.width() as f64).max(th as f64 / img.height() as f64);
