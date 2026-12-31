@@ -43,11 +43,10 @@ pub fn pdf_page_count(path: &Path) -> Result<usize, String> {
 
 pub fn extract_all_text(path: &Path) -> Result<String, String> {
     let _ = load_lopdf(path)?;
-    if let Ok(text) = pdf_extract::extract_text(path) {
-        if !text.trim().is_empty() {
+    if let Ok(text) = pdf_extract::extract_text(path)
+        && !text.trim().is_empty() {
             return Ok(text);
         }
-    }
     let doc = load_lopdf(path)?;
     let pages: Vec<u32> = (1..=doc.get_pages().len() as u32).collect();
     doc.extract_text(&pages)
@@ -141,13 +140,11 @@ fn extract_rotations_from_doc(doc: &Document) -> Vec<i32> {
     let mut result = Vec::with_capacity(pages.len());
     for (_, page_id) in pages {
         let mut rot = 0i32;
-        if let Ok(dict) = doc.get_dictionary(page_id) {
-            if let Ok(obj) = dict.get(b"Rotate") {
-                if let Ok(v) = obj.as_i64() {
+        if let Ok(dict) = doc.get_dictionary(page_id)
+            && let Ok(obj) = dict.get(b"Rotate")
+                && let Ok(v) = obj.as_i64() {
                     rot = (v as i32).rem_euclid(360);
                 }
-            }
-        }
         result.push(rot);
     }
     result
@@ -205,7 +202,7 @@ pub fn inspect_pdf_with_thumbnails(path: &Path, max_px: u32) -> Result<(Vec<i32>
         let h = pixmap.height() as u32;
         let rgba_bytes = pixmap.take_rgba8(ImageAlphaType::Alpha);
         let mut rgb_bytes = Vec::with_capacity((w as usize) * (h as usize) * 3);
-        for px in rgba_bytes.chunks_exact(4) {
+        for px in rgba_bytes.as_chunks::<4>().0 {
             rgb_bytes.push(px[0]);
             rgb_bytes.push(px[1]);
             rgb_bytes.push(px[2]);
@@ -300,11 +297,10 @@ fn merge_lopdf_docs(documents: Vec<Document>, destination: &Path) -> Result<(), 
             b"Pages" => {
                 if let Ok(dict) = object.as_dict() {
                     let mut dict = dict.clone();
-                    if let Some((_, ref obj)) = pages_object {
-                        if let Ok(old_dict) = obj.as_dict() {
+                    if let Some((_, ref obj)) = pages_object
+                        && let Ok(old_dict) = obj.as_dict() {
                             dict.extend(old_dict);
                         }
-                    }
                     pages_object = Some((
                         if let Some((id, _)) = pages_object { id } else { *object_id },
                         Object::Dictionary(dict),
@@ -357,11 +353,10 @@ fn merge_lopdf_docs(documents: Vec<Document>, destination: &Path) -> Result<(), 
     merged.max_id = merged.objects.len() as u32;
     merged.renumber_objects();
     merged.adjust_zero_pages();
-    if let Some(n) = merged.build_outline() {
-        if let Ok(Object::Dictionary(dict)) = merged.get_object_mut(catalog_id) {
+    if let Some(n) = merged.build_outline()
+        && let Ok(Object::Dictionary(dict)) = merged.get_object_mut(catalog_id) {
             dict.set("Outlines", Object::Reference(n));
         }
-    }
     merged.compress();
     merged
         .save(destination)
@@ -377,12 +372,12 @@ pub fn assemble_pages(pages: &[PdfPageRef], destination: &Path) -> Result<(), St
     let mut cache: std::collections::HashMap<String, Document> = std::collections::HashMap::new();
 
     for pref in pages {
-        let src = if let Some(cached) = cache.get(&pref.source_path) {
-            cached
-        } else {
-            let loaded = load_lopdf(Path::new(&pref.source_path))?;
-            cache.insert(pref.source_path.clone(), loaded);
-            cache.get(&pref.source_path).unwrap()
+        let src = match cache.entry(pref.source_path.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let loaded = load_lopdf(Path::new(&pref.source_path))?;
+                e.insert(loaded)
+            }
         };
         let total = src.get_pages().len();
         if pref.source_index >= total {
@@ -395,12 +390,11 @@ pub fn assemble_pages(pages: &[PdfPageRef], destination: &Path) -> Result<(), St
         if !to_delete.is_empty() {
             single.delete_pages(&to_delete);
         }
-        if let Some((_, page_id)) = single.get_pages().into_iter().next() {
-            if let Ok(Object::Dictionary(dict)) = single.get_object_mut(page_id) {
+        if let Some((_, page_id)) = single.get_pages().into_iter().next()
+            && let Ok(Object::Dictionary(dict)) = single.get_object_mut(page_id) {
                 let rot = pref.rotation.rem_euclid(360);
                 dict.set("Rotate", Object::Integer(rot as i64));
             }
-        }
         single.prune_objects();
         single_docs.push(single);
     }
