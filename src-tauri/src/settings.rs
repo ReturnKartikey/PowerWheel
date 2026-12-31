@@ -299,12 +299,11 @@ impl AppSettings {
 
     pub fn load() -> Self {
         for path in [Self::config_path(), Self::config_backup_path()] {
-            if let Ok(raw) = fs::read_to_string(&path) {
-                if let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
+            if let Ok(raw) = fs::read_to_string(&path)
+                && let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw) {
                     parsed.normalize();
                     return parsed;
                 }
-            }
         }
         Self::default()
     }
