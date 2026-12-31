@@ -190,19 +190,22 @@ pub fn install_fonts(ctx: &egui::Context) {
     }
 
     // Fallback to bundled Inter only when Windows Segoe UI is unavailable (e.g. non-Windows)
-    if reg_key.is_none() {
-        fonts.font_data.insert(
-            "inter_regular".to_owned(),
-            Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf"))),
-        );
-        reg_key = Some("inter_regular".to_owned());
-    }
-    if semi_key.is_none() {
-        fonts.font_data.insert(
-            "inter_semibold".to_owned(),
-            Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"))),
-        );
-        semi_key = Some("inter_semibold".to_owned());
+    #[cfg(not(windows))]
+    {
+        if reg_key.is_none() {
+            fonts.font_data.insert(
+                "inter_regular".to_owned(),
+                Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf"))),
+            );
+            reg_key = Some("inter_regular".to_owned());
+        }
+        if semi_key.is_none() {
+            fonts.font_data.insert(
+                "inter_semibold".to_owned(),
+                Arc::new(FontData::from_static(include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"))),
+            );
+            semi_key = Some("inter_semibold".to_owned());
+        }
     }
 
     let fallback_prop = fonts
@@ -211,8 +214,13 @@ pub fn install_fonts(ctx: &egui::Context) {
         .cloned()
         .unwrap_or_default();
 
-    let reg = reg_key.unwrap();
-    let semi = semi_key.unwrap();
+    let reg = reg_key.unwrap_or_else(|| {
+        fallback_prop
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Ubuntu-Light".to_owned())
+    });
+    let semi = semi_key.unwrap_or_else(|| reg.clone());
 
     let mut reg_list = vec![reg.clone()];
     reg_list.extend(fallback_prop.iter().cloned());
