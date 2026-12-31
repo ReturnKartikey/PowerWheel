@@ -67,11 +67,10 @@ pub fn load_image(path: &Path, max_pixel_size: Option<u32>, ffmpeg_path: &str) -
     validate_dimensions(img.width(), img.height())?;
     img = apply_exif_orientation(path, img);
 
-    if let Some(max_edge) = max_pixel_size {
-        if max_edge > 0 && img.width().max(img.height()) > max_edge {
+    if let Some(max_edge) = max_pixel_size
+        && max_edge > 0 && img.width().max(img.height()) > max_edge {
             img = img.resize(max_edge, max_edge, image::imageops::FilterType::Lanczos3);
         }
-    }
     Ok(img)
 }
 
@@ -139,7 +138,7 @@ pub fn rasterize_svg(path: &Path, max_pixel_size: Option<u32>) -> Result<Dynamic
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     // tiny_skia stores premultiplied RGBA; un-premultiply cleanly
     let mut raw = pixmap.take();
-    for px in raw.chunks_exact_mut(4) {
+    for px in raw.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a > 0 && a < 255 {
             let af = a as f32 / 255.0;
@@ -227,7 +226,7 @@ fn encode_heic_via_wic(img: &DynamicImage, dest: &Path, quality: f64) -> Result<
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     let mut bgra = rgba.into_raw();
-    for px in bgra.chunks_exact_mut(4) {
+    for px in bgra.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 
@@ -365,9 +364,9 @@ pub fn write_image(
         }
         FileFormat::Webp => {
             // If lossy quality requested and FFmpeg has libwebp, use libwebp; else pure-Rust lossless WebP.
-            if quality < 0.99 && ffmpeg::resolve_ffmpeg(ffmpeg_path).is_some() {
-                if let Some(exe) = ffmpeg::resolve_ffmpeg(ffmpeg_path) {
-                    if ffmpeg::available_encoders(&exe).contains("libwebp") {
+            if quality < 0.99 && ffmpeg::resolve_ffmpeg(ffmpeg_path).is_some()
+                && let Some(exe) = ffmpeg::resolve_ffmpeg(ffmpeg_path)
+                    && ffmpeg::available_encoders(&exe).contains("libwebp") {
                         let tmp = std::env::temp_dir().join(format!("ot-webp-{}.png", uuid::Uuid::new_v4()));
                         let res = write_image(img, &tmp, FileFormat::Png, 1.0, "").and_then(|_| {
                             let args = vec![
@@ -390,8 +389,6 @@ pub fn write_image(
                             return Ok(());
                         }
                     }
-                }
-            }
             let rgba = img.to_rgba8();
             let file = File::create(dest).map_err(|e| format!("Failed creating WebP: {e}"))?;
             let writer = BufWriter::new(file);
@@ -590,12 +587,10 @@ pub fn convert(req: &ConversionRequest<'_>, stage_path: &Path) -> Result<(), Str
                     req.target,
                     FileFormat::Jpg | FileFormat::Png | FileFormat::Webp | FileFormat::Tiff
                 )
-            {
-                if let Ok(mut meta) = LittleExifMetadata::new_from_path(req.source) {
+                && let Ok(mut meta) = LittleExifMetadata::new_from_path(req.source) {
                     meta.set_tag(ExifTag::Orientation(vec![1]));
                     let _ = meta.write_to_file(stage_path);
                 }
-            }
         }
     }
     (req.on_progress)(1.0);
