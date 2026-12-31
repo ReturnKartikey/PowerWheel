@@ -404,20 +404,75 @@ fn parse_semver(s: &str) -> Option<SemverKey> {
     })
 }
 
+fn is_v2_rust_asset_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("powerwheel-rs") || n.starts_with("powerwheelrs")
+}
+
 fn pick_windows_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
     assets
         .iter()
         .find(|a| {
             let n = a.name.to_ascii_lowercase();
-            n.ends_with("-setup.exe") || n.ends_with("setup.exe")
+            is_v2_rust_asset_name(&n) && n.contains("setup") && n.ends_with(".exe")
         })
-        .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".msi")))
         .or_else(|| {
             assets.iter().find(|a| {
                 let n = a.name.to_ascii_lowercase();
-                n.contains("portable") && n.ends_with(".zip")
+                is_v2_rust_asset_name(&n) && n.ends_with(".msi")
             })
         })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                is_v2_rust_asset_name(&n) && n.contains("portable") && n.ends_with(".zip")
+            })
+        })
+}
+
+fn parse_sha256_text(text: &str, expected_filename: &str) -> Option<String> {
+    let target = expected_filename.to_ascii_lowercase();
+    let mut fallback: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hex) = parts.next() else {
+            continue;
+        };
+        if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let normalized = hex.to_ascii_uppercase();
+            if let Some(name) = parts.next() {
+                let clean_name = name.trim_start_matches('*').to_ascii_lowercase();
+                if clean_name == target || clean_name.ends_with(&format!("/{target}")) {
+                    return Some(normalized);
+                }
+            } else if fallback.is_none() {
+                fallback = Some(normalized);
+            }
+        }
+    }
+    fallback
+}
+
+fn compute_file_sha256(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = File::open(path).map_err(|e| format!("Failed opening file for checksum: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("Failed reading file for checksum: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02X}")).collect())
 }
 
 pub async fn check_updates(
@@ -570,7 +625,7 @@ fn sanitize_asset_filename(name: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         .collect();
     if cleaned.is_empty() {
-        "Wheel_update-setup.exe".to_string()
+        "powerwheel-rs-update-setup.exe".to_string()
     } else {
         cleaned
     }
@@ -645,6 +700,50 @@ pub async fn download_and_launch_update(
         return Err("Downloaded update package is unexpectedly small or incomplete.".into());
     }
 
+    on_progress(0.97, "Verifying SHA-256 checksum…");
+    let actual_sha = compute_file_sha256(&part_path).inspect_err(|_| {
+        let _ = fs::remove_file(&part_path);
+    })?;
+    let checksum_url = format!("{download_url}.sha256");
+    if is_allowed_update_url(&checksum_url) {
+        match client.get(&checksum_url).send().await {
+            Ok(cresp) if cresp.status().is_success() => {
+                if let Ok(body) = cresp.text().await {
+                    if let Some(expected_sha) = parse_sha256_text(&body, &safe_name) {
+                        if actual_sha != expected_sha {
+                            let _ = fs::remove_file(&part_path);
+                            log_error(
+                                "updater",
+                                &format!(
+                                    "SHA-256 mismatch for {safe_name}: expected={expected_sha} actual={actual_sha}"
+                                ),
+                            );
+                            return Err("Update checksum verification failed (SHA-256 mismatch).".into());
+                        }
+                        log_info("updater", &format!("SHA-256 verified for {safe_name}: {actual_sha}"));
+                    } else {
+                        log_warn("updater", &format!("checksum file had no matching entry for {safe_name}"));
+                    }
+                }
+            }
+            Ok(cresp) if cresp.status().as_u16() == 404 => {
+                log_warn(
+                    "updater",
+                    &format!("no companion .sha256 asset found for {safe_name}; computed={actual_sha}"),
+                );
+            }
+            Ok(cresp) => {
+                log_warn(
+                    "updater",
+                    &format!("checksum download returned HTTP {} for {safe_name}", cresp.status().as_u16()),
+                );
+            }
+            Err(e) => {
+                log_warn("updater", &format!("checksum fetch failed for {safe_name}: {e}"));
+            }
+        }
+    }
+
     if dest_path.exists() {
         let _ = fs::remove_file(&dest_path);
     }
@@ -689,5 +788,66 @@ pub async fn download_and_launch_update(
     {
         let _ = (dest_path, current_exe);
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(name: &str) -> GitHubAsset {
+        GitHubAsset {
+            name: name.to_string(),
+            browser_download_url: format!(
+                "https://github.com/ReturnKartikey/PowerWheel/releases/download/v2.0.0-beta.1/{name}"
+            ),
+            size: 12_000_000,
+        }
+    }
+
+    #[test]
+    fn picks_only_v2_powerwheel_rs_assets() {
+        let v1_only = vec![asset("PowerWheel_1.3.1-x64-setup.exe")];
+        assert!(pick_windows_asset(&v1_only).is_none());
+
+        let mixed = vec![
+            asset("PowerWheel_1.3.1-x64-setup.exe"),
+            asset("powerwheel-rs-setup-v2.0.0-beta.1-x64.exe.sha256"),
+            asset("powerwheel-rs-setup-v2.0.0-beta.1-x64.exe"),
+        ];
+        assert_eq!(
+            pick_windows_asset(&mixed).map(|a| a.name.as_str()),
+            Some("powerwheel-rs-setup-v2.0.0-beta.1-x64.exe")
+        );
+    }
+
+    #[test]
+    fn semver_handles_beta_and_stable_channels() {
+        let beta1 = parse_semver("v2.0.0-beta.1");
+        let beta2 = parse_semver("v2.0.0-beta.2");
+        let stable = parse_semver("v2.0.0");
+        assert!(beta2 > beta1);
+        assert!(stable > beta2);
+        assert!(parse_semver("2.0.0-beta.1") == beta1);
+        assert!(parse_semver("v2.0.0-beta.1") > parse_semver("v1.3.1"));
+        assert!(env!("CARGO_PKG_VERSION").contains('-'));
+    }
+
+    #[test]
+    fn sha256_parsing_sanitization_and_url_allowlist() {
+        let h = "44a9fa86ab7ada28ce93b696fc7dde8b5310cd6ac8f6fe9c893fe865d7272766";
+        let body = format!("{h}  powerwheel-rs-setup-v2.0.0-x64.exe\n");
+        assert_eq!(
+            parse_sha256_text(&body, "powerwheel-rs-setup-v2.0.0-x64.exe").as_deref(),
+            Some("44A9FA86AB7ADA28CE93B696FC7DDE8B5310CD6AC8F6FE9C893FE865D7272766")
+        );
+        assert_eq!(
+            parse_sha256_text("not-a-hash file.exe", "file.exe"),
+            None
+        );
+        assert_eq!(sanitize_asset_filename("///"), "powerwheel-rs-update-setup.exe");
+        assert_eq!(sanitize_asset_filename("a/b\\c-setup.exe"), "abc-setup.exe");
+        assert!(is_allowed_update_url("https://release-assets.githubusercontent.com/a/b.exe"));
+        assert!(!is_allowed_update_url("https://attacker.invalid/b.exe"));
     }
 }
