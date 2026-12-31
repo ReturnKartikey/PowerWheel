@@ -1,0 +1,604 @@
+﻿
+mod about;
+mod appearance;
+mod formats;
+mod general;
+mod modals;
+
+use about::render_about_tab;
+use appearance::render_appearance_tab;
+use formats::render_formats_tab;
+use general::render_general_tab;
+use modals::render_modal;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_tab_parses_aliases() {
+        assert_eq!(SettingsTab::from_str_opt(None), SettingsTab::General);
+        assert_eq!(SettingsTab::from_str_opt(Some("appearance")), SettingsTab::Appearance);
+        assert_eq!(SettingsTab::from_str_opt(Some("formats")), SettingsTab::Conversion);
+        assert_eq!(SettingsTab::from_str_opt(Some("conversion")), SettingsTab::Conversion);
+        assert_eq!(SettingsTab::from_str_opt(Some("about")), SettingsTab::About);
+        assert_eq!(SettingsTab::from_str_opt(Some("unknown")), SettingsTab::General);
+    }
+}
+
+use crate::app::AppCore;
+use crate::engines::ffmpeg::{self, FFmpegHealth};
+use crate::models::{FileFormat, RadialItem, ToolID};
+use crate::platform::wheel_overlay::{
+    apply_wheel_order, render_wheel_preview_rgba, wedge_index_at_size,
+};
+use crate::settings::{
+    AppearanceMode, CompressionPreset, DragHotkeys, DragKeyBinding, DragTriggerMode,
+    HardwareAccel, NotchSurface, OutputLocation, ProgressStyle, UpdateChannel, WheelStyle,
+};
+use crate::ui::icons::{paint_brand_hero_tile, paint_brand_mark, paint_icon, paint_kartikey_heart};
+use crate::ui::theme::{font_medium, font_semibold, Palette};
+use crate::ui::widgets::{
+    accent_button, accent_button_icon, accent_segmented_tabs, badge_pill, card_frame,
+    clickable_link, compact_button, custom_select, ease_out_cubic, ease_out_quint,
+    rgba_to_texture, search_input, secondary_button, secondary_button_icon, segmented_toggle,
+    titlebar, toggle_switch_labeled,
+};
+use egui::{
+    Align, Align2, FontId, Layout, Pos2, Rect, Sense, Stroke, StrokeKind,
+    TextureHandle, Ui, Vec2,
+};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    Conversion,
+    About,
+}
+
+impl SettingsTab {
+    pub fn from_str_opt(s: Option<&str>) -> Self {
+        match s.unwrap_or("general").to_lowercase().as_str() {
+            "appearance" => Self::Appearance,
+            "conversion" | "formats" => Self::Conversion,
+            "about" => Self::About,
+            _ => Self::General,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeySlot {
+    Convert,
+    Tools,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalKind {
+    Welcome,
+    WhatsNew,
+    Changelog,
+    Feedback,
+    Privacy,
+    Licenses,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ProgressIndicatorOption {
+    Off,
+    Card,
+    Pill,
+}
+
+pub struct SettingsUiState {
+    pub tab: SettingsTab,
+    pub search: String,
+    pub ffmpeg_health: Option<FFmpegHealth>,
+    pub ffmpeg_downloading: Arc<Mutex<Option<(f64, String)>>>,
+    pub ffmpeg_error: Arc<Mutex<Option<String>>>,
+    pub update_checking: Arc<Mutex<bool>>,
+    pub recording_hotkey: Option<HotkeySlot>,
+    pub hotkey_error: Option<String>,
+    pub running_apps: Vec<(String, String)>,
+    pub show_running_picker: bool,
+    pub custom_exe_input: String,
+    pub wheel_preview_tex: Option<(String, TextureHandle)>,
+    pub wheel_preview_hovered: Option<usize>,
+    pub wheel_preview_cache: std::collections::HashMap<String, TextureHandle>,
+    pub wheel_customize_formats: bool,
+    pub modal: Option<ModalKind>,
+    pub modal_opened_at: Option<std::time::Instant>,
+    pub tab_changed_at: Option<std::time::Instant>,
+    pub feedback_kind: u8,
+    pub feedback_subject: String,
+    pub feedback_body: String,
+    pub feedback_include_meta: bool,
+    pub feedback_copied: Option<std::time::Instant>,
+    pub copied_debug: Option<std::time::Instant>,
+}
+
+impl Default for SettingsUiState {
+    fn default() -> Self {
+        Self {
+            tab: SettingsTab::General,
+            search: String::new(),
+            ffmpeg_health: None,
+            ffmpeg_downloading: Arc::new(Mutex::new(None)),
+            ffmpeg_error: Arc::new(Mutex::new(None)),
+            update_checking: Arc::new(Mutex::new(false)),
+            recording_hotkey: None,
+            hotkey_error: None,
+            running_apps: vec![],
+            show_running_picker: false,
+            custom_exe_input: String::new(),
+            wheel_preview_tex: None,
+            wheel_preview_hovered: None,
+            wheel_preview_cache: std::collections::HashMap::new(),
+            wheel_customize_formats: true,
+            modal: None,
+            modal_opened_at: None,
+            tab_changed_at: None,
+            feedback_kind: 0,
+            feedback_subject: String::new(),
+            feedback_body: String::new(),
+            feedback_include_meta: true,
+            feedback_copied: None,
+            copied_debug: None,
+        }
+    }
+}
+
+pub(super) fn format_binding(b: &DragKeyBinding) -> String {
+    let mut parts = Vec::new();
+    if b.ctrl {
+        parts.push("Ctrl");
+    }
+    if b.alt {
+        parts.push("Alt");
+    }
+    if b.shift {
+        parts.push("Shift");
+    }
+    if let Some(ref k) = b.key
+        && !k.is_empty() {
+            parts.push(k.as_str());
+        }
+    if parts.is_empty() {
+        "Unassigned".into()
+    } else {
+        parts.join(" + ")
+    }
+}
+
+pub fn render_settings_window(
+    ui: &mut egui::Ui,
+    core: &Arc<AppCore>,
+    state: &mut SettingsUiState,
+    p: &Palette,
+) -> bool {
+    let ctx = ui.ctx().clone();
+    if state.ffmpeg_health.is_none() {
+        let ff_path = crate::read_or_recover(&core.settings).ffmpeg_path.clone();
+        state.ffmpeg_health = Some(ffmpeg::check_health(&ff_path));
+    }
+
+    // Handle active hotkey recording (supports modifiers alone via Enter or modifier + key)
+    if let Some(slot) = state.recording_hotkey {
+        let captured = ctx.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                return Some(None);
+            }
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            let shift = i.modifiers.shift;
+            let alt = i.modifiers.alt;
+            if i.key_pressed(egui::Key::Enter) && (ctrl || shift || alt) {
+                return Some(Some(DragKeyBinding {
+                    ctrl,
+                    shift,
+                    alt,
+                    key: None,
+                    vk: None,
+                }));
+            }
+            if ctrl || shift || alt {
+                for key in [
+                    egui::Key::Space, egui::Key::A, egui::Key::B, egui::Key::C, egui::Key::D,
+                    egui::Key::E, egui::Key::F, egui::Key::G, egui::Key::H, egui::Key::I,
+                    egui::Key::J, egui::Key::K, egui::Key::L, egui::Key::M, egui::Key::N,
+                    egui::Key::O, egui::Key::P, egui::Key::Q, egui::Key::R, egui::Key::S,
+                    egui::Key::T, egui::Key::U, egui::Key::V, egui::Key::W, egui::Key::X,
+                    egui::Key::Y, egui::Key::Z, egui::Key::F1, egui::Key::F2, egui::Key::F3,
+                    egui::Key::F4, egui::Key::F5, egui::Key::F6, egui::Key::F7, egui::Key::F8,
+                    egui::Key::F9, egui::Key::F10, egui::Key::F11, egui::Key::F12,
+                ] {
+                    if i.key_pressed(key) {
+                        let name = format!("{key:?}");
+                        let vk = if key == egui::Key::Space {
+                            Some(0x20)
+                        } else if name.len() == 1 {
+                            name.bytes().next().map(|b| b as u32)
+                        } else { name.strip_prefix('F').and_then(|s| s.parse::<u32>().ok()).map(|n| 0x6F + n) };
+                        return Some(Some(DragKeyBinding {
+                            ctrl,
+                            shift,
+                            alt,
+                            key: Some(name),
+                            vk,
+                        }));
+                    }
+                }
+            }
+            None
+        });
+        if let Some(res) = captured {
+            if let Some(binding) = res {
+                let mut cfg = crate::read_or_recover(&core.settings).clone();
+                let other = match slot {
+                    HotkeySlot::Convert => &cfg.drag_hotkeys.tools,
+                    HotkeySlot::Tools => &cfg.drag_hotkeys.convert,
+                };
+                if *other == binding {
+                    state.hotkey_error = Some("That shortcut is already assigned to the other wheel.".into());
+                } else {
+                    match slot {
+                        HotkeySlot::Convert => cfg.drag_hotkeys.convert = binding,
+                        HotkeySlot::Tools => cfg.drag_hotkeys.tools = binding,
+                    }
+                    state.hotkey_error = None;
+                    let _ = core.save_settings(cfg);
+                }
+            }
+            state.recording_hotkey = None;
+        }
+    }
+
+    let mut close_req = false;
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(p.bg))
+        .show(ui, |ui| {
+            let (closed, _) = titlebar(
+                ui,
+                p,
+                "PowerWheel Settings",
+                None,
+                |ui| {
+                    search_input(ui, p, &mut state.search, "Search for settings", 260.0);
+                },
+                |_ui| {},
+            );
+            close_req = closed;
+
+            let avail = ui.available_rect_before_wrap();
+            let rail_w = 216.0;
+            let rail_rect = Rect::from_min_max(avail.min, Pos2::new(avail.min.x + rail_w, avail.max.y));
+            let content_rect = Rect::from_min_max(Pos2::new(rail_rect.max.x, avail.min.y), avail.max);
+
+            // Seamless sidebar nav (no harsh vertical divider, matching screenshot-3 & screenshot-6)
+            let mut rail_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rail_rect.shrink2(Vec2::new(14.0, 14.0)))
+                    .layout(Layout::top_down(Align::LEFT)),
+            );
+            for (tab, label, icon) in [
+                (SettingsTab::General, "General", "settings"),
+                (SettingsTab::Appearance, "Appearance", "paintbrush"),
+                (SettingsTab::Conversion, "Formats", "refresh"),
+                (SettingsTab::About, "About", "info"),
+            ] {
+                let active = state.tab == tab;
+                let (rect, resp) =
+                    rail_ui.allocate_exact_size(Vec2::new(rail_ui.available_width(), 34.0), Sense::click());
+                if active {
+                    rail_ui.painter().rect_filled(rect, 7.0, p.card);
+                    rail_ui.painter().rect_stroke(
+                        rect,
+                        7.0,
+                        Stroke::new(1.0, p.border),
+                        StrokeKind::Inside,
+                    );
+                    rail_ui.painter().rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.left() + 2.0, rect.top() + 8.0),
+                            Pos2::new(rect.left() + 4.5, rect.bottom() - 8.0),
+                        ),
+                        2.0,
+                        p.accent,
+                    );
+                } else if resp.hovered() {
+                    rail_ui.painter().rect_filled(rect, 7.0, p.surface_low);
+                }
+                paint_icon(
+                    rail_ui.painter(),
+                    Rect::from_center_size(Pos2::new(rect.left() + 20.0, rect.center().y), Vec2::splat(15.0)),
+                    icon,
+                    if active { p.accent_text } else { p.ink_muted },
+                    1.5,
+                );
+                rail_ui.painter().text(
+                    Pos2::new(rect.left() + 36.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    if active { font_medium(13.5) } else { FontId::proportional(13.5) },
+                    if active { p.ink } else { p.ink_muted },
+                );
+                if resp.hovered() {
+                    rail_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    if state.tab != tab {
+                        state.tab = tab;
+                        state.tab_changed_at = Some(std::time::Instant::now());
+                    }
+                    state.search.clear();
+                }
+                rail_ui.add_space(2.0);
+            }
+
+            let rem = rail_ui.available_height();
+            if rem > 96.0 {
+                rail_ui.add_space(rem - 92.0);
+            }
+            for (lbl, icon, kind) in [
+                ("Welcome to PowerWheel", "sparkles", ModalKind::Welcome),
+                ("What's new", "megaphone", ModalKind::WhatsNew),
+                ("Give feedback", "mail", ModalKind::Feedback),
+            ] {
+                let (lr, resp) = rail_ui.allocate_exact_size(Vec2::new(rail_ui.available_width(), 28.0), Sense::click());
+                if resp.hovered() {
+                    rail_ui.painter().rect_filled(lr, 6.0, p.surface_low);
+                }
+                paint_icon(
+                    rail_ui.painter(),
+                    Rect::from_center_size(Pos2::new(lr.left() + 14.0, lr.center().y), Vec2::splat(14.0)),
+                    icon,
+                    if resp.hovered() { p.ink } else { p.ink_muted },
+                    1.4,
+                );
+                rail_ui.painter().text(
+                    Pos2::new(lr.left() + 30.0, lr.center().y),
+                    Align2::LEFT_CENTER,
+                    lbl,
+                    FontId::proportional(12.0),
+                    if resp.hovered() { p.ink } else { p.ink_muted },
+                );
+                if resp.hovered() {
+                    rail_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if resp.clicked() {
+                    state.modal = Some(kind);
+                    state.modal_opened_at = Some(std::time::Instant::now());
+                }
+                rail_ui.add_space(2.0);
+            }
+
+            // Exact original `ot-panel-enter` transition: 220ms cubic-bezier(0.2, 0, 0, 1)
+            // opacity 0 -> 1 + translateY(8px -> 0) (respects reduce_motion)
+            let reduce_motion = crate::read_or_recover(&core.settings).reduce_motion;
+            let (tab_alpha, tab_y) = if reduce_motion {
+                (1.0, 0.0)
+            } else if let Some(ts) = state.tab_changed_at {
+                let raw = (ts.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+                if raw < 1.0 {
+                    ctx.request_repaint();
+                } else {
+                    state.tab_changed_at = None;
+                }
+                let e = ease_out_quint(raw);
+                (e, (1.0 - e) * 8.0)
+            } else {
+                (1.0, 0.0)
+            };
+
+            // Main scrollable tab body â€” flush to right window edge so scrollbar hugs the edge!
+            let body_rect = Rect::from_min_max(
+                Pos2::new(content_rect.left(), content_rect.top() + tab_y),
+                Pos2::new(content_rect.right(), content_rect.bottom() + tab_y),
+            );
+            let mut body_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(body_rect)
+                    .layout(Layout::top_down(Align::LEFT)),
+            );
+            if tab_alpha < 0.999 {
+                body_ui.set_opacity(tab_alpha);
+            }
+
+            let query = state.search.trim().to_lowercase();
+            egui::ScrollArea::vertical()
+                .id_salt("settings_body_scroll")
+                .auto_shrink([false, false])
+                .show(&mut body_ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin {
+                            left: 28,
+                            right: 28,
+                            top: 22,
+                            bottom: 28,
+                        })
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            if !query.is_empty() {
+                                render_search_results(ui, state, p, &query);
+                                return;
+                            }
+                            match state.tab {
+                                SettingsTab::General => render_general_tab(ui, core, state, p),
+                                SettingsTab::Appearance => render_appearance_tab(ui, core, state, p),
+                                SettingsTab::Conversion => render_formats_tab(ui, core, state, p),
+                                SettingsTab::About => render_about_tab(ui, core, state, p),
+                            }
+                        });
+                });
+        });
+
+    if let Some(kind) = state.modal {
+        render_modal(&ctx, core, state, p, kind);
+    }
+
+    close_req
+}
+
+fn render_search_results(ui: &mut Ui, state: &mut SettingsUiState, p: &Palette, q: &str) {
+    ui.label(egui::RichText::new("Search Results").font(font_semibold(22.0)).color(p.ink));
+    ui.add_space(10.0);
+    let entries: &[(&str, &str, SettingsTab, &str)] = &[
+        ("Save converted files", "Output folder location (original, Downloads, Desktop, custom).", SettingsTab::General, "output folder path save"),
+        ("Reveal results in File Explorer", "Highlight finished outputs in Explorer.", SettingsTab::General, "reveal explorer"),
+        ("Delete original after conversion", "Send source files to Recycle Bin after success.", SettingsTab::General, "delete recycle bin"),
+        ("Start automatically at login", "Launch silently in tray on Windows sign-in.", SettingsTab::General, "autostart login boot"),
+        ("Drag modifiers & keybindings", "Customize Shift / Ctrl / Alt wheel triggers.", SettingsTab::General, "hotkey shortcut keybind shift ctrl alt"),
+        ("Excluded applications", "Disable drag wheels inside specific .exe apps.", SettingsTab::General, "exclude ignore exe apps"),
+        ("Explorer right-click menu", "Add PowerWheel RS submenu to files and folders.", SettingsTab::General, "context menu shell right click"),
+        ("Theme", "Switch between System, Light, and Dark palettes.", SettingsTab::Appearance, "theme dark light system"),
+        ("Sync with Windows accent color", "Match highlights to your Windows DWM accent.", SettingsTab::Appearance, "accent color windows"),
+        ("Progress indicator", "Off, Corner status card, or Top-center animated pill.", SettingsTab::Appearance, "island pill card progress hud"),
+        ("Wheel style & size", "Precision dial or Rounded petals, 280â€“560px.", SettingsTab::Appearance, "wheel style size petals dial"),
+        ("Customize wheel items", "Pin, reorder, or hide formats and tools.", SettingsTab::Appearance, "pin reorder hide wheel items"),
+        ("Wheel hover sound", "Subtle tick sound via rodio when hovering wedges.", SettingsTab::Appearance, "sound audio hover tick"),
+        ("JPEG / HEIC / WebP quality", "Encoding quality slider from 30% to 100%.", SettingsTab::Conversion, "jpeg webp heic quality"),
+        ("Compression profile", "Balanced detail vs Strong smallest-size preset.", SettingsTab::Conversion, "compression preset balanced strong"),
+        ("Resize long edge to", "Constrain maximum edge resolution during compression (0 = keep original).", SettingsTab::Conversion, "resize max edge px compression"),
+        ("PDF compression preset", "Target DPI for PDF raster optimization.", SettingsTab::Conversion, "pdf dpi compress"),
+        ("Hardware acceleration", "Auto, CPU, NVENC, QSV, or AMF video encoding.", SettingsTab::Conversion, "hw accel gpu nvenc qsv amf"),
+        ("FFmpeg local engine", "Auto-detect, browse, or one-click install FFmpeg.", SettingsTab::Conversion, "ffmpeg video audio download"),
+        ("Reduce motion", "Minimize spring transitions on the radial wheel and progress island.", SettingsTab::Appearance, "motion animation reduce spring"),
+        ("Release notes & changelog", "View version changelog and GitHub release notes.", SettingsTab::About, "release notes changelog version"),
+        ("Windows Shell integration", "Explorer & Desktop drag-hook listener status.", SettingsTab::About, "shell integration status active"),
+        ("Updates & diagnostics", "Stable/Beta channel, GitHub releases, debug logs.", SettingsTab::About, "update version beta logs report"),
+    ];
+    let mut count = 0;
+    for &(title, desc, tab, kw) in entries {
+        if title.to_lowercase().contains(q)
+            || desc.to_lowercase().contains(q)
+            || kw.contains(q)
+        {
+            count += 1;
+            card_frame(p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(title).size(13.5).color(p.ink));
+                        ui.label(egui::RichText::new(desc).size(11.5).color(p.ink_muted));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if secondary_button(ui, p, "Open", true).clicked() {
+                            state.tab = tab;
+                            state.search.clear();
+                        }
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+    }
+    if count == 0 {
+        ui.label(egui::RichText::new("No matching settings found.").color(p.ink_muted));
+    }
+}
+
+pub(super) fn section_heading(ui: &mut Ui, p: &Palette, title: &str) {
+    ui.add_space(16.0);
+    ui.label(egui::RichText::new(title).font(font_medium(12.5)).color(p.ink_muted));
+    ui.add_space(6.0);
+}
+
+pub(super) fn setting_row(
+    ui: &mut Ui,
+    p: &Palette,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() - 220.0).max(200.0));
+            ui.label(egui::RichText::new(title).font(font_medium(13.5)).color(p.ink));
+            if !desc.is_empty() {
+                ui.label(egui::RichText::new(desc).size(11.5).color(p.ink_muted));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            control(ui);
+        });
+    });
+}
+
+pub(super) fn row_divider(ui: &mut Ui, p: &Palette) {
+    ui.add_space(6.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().line_segment(
+        [Pos2::new(rect.left(), rect.center().y), Pos2::new(rect.right(), rect.center().y)],
+        Stroke::new(1.0, p.border_subtle),
+    );
+    ui.add_space(6.0);
+}
+
+pub(super) fn setting_row_icon(
+    ui: &mut Ui,
+    p: &Palette,
+    icon: &str,
+    title: &str,
+    desc: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    ui.horizontal(|ui| {
+        let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+        paint_icon(ui.painter(), ir, icon, p.ink_muted, 1.45);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.set_max_width((ui.available_width() - 220.0).max(200.0));
+            ui.label(egui::RichText::new(title).font(font_medium(13.5)).color(p.ink));
+            if !desc.is_empty() {
+                ui.label(egui::RichText::new(desc).size(11.5).color(p.ink_muted));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            control(ui);
+        });
+    });
+}
+
+pub(super) fn render_hero_banner(ui: &mut Ui, state: &mut SettingsUiState, p: &Palette, is_about: bool) {
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        let (tile_rect, _) = ui.allocate_exact_size(Vec2::new(172.0, 96.0), Sense::hover());
+        paint_brand_hero_tile(ui.painter(), tile_rect, p.bg);
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            ui.add_space(14.0);
+            if is_about {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("PowerWheel for Windows").size(16.0).color(p.ink));
+                    badge_pill(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), p.surface_high, p.ink_muted);
+                    badge_pill(ui, "Windows 11 x64", p.surface_high, p.ink_muted);
+                    badge_pill(ui, "100% Pure Rust", p.accent_soft, p.accent_text);
+                });
+                ui.add_space(4.0);
+            }
+            ui.label(
+                egui::RichText::new("100% local Windows 11 utility for instant file conversion, Explorer drag wheels, and 31 built-in media & PDF tools.")
+                    .size(13.0)
+                    .color(p.ink),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                if clickable_link(ui, p, "Documentation", font_medium(12.5)).clicked() {
+                    let _ = open::that("https://powerwheel.pages.dev/docs/");
+                }
+                if clickable_link(ui, p, "GitHub repository", font_medium(12.5)).clicked() {
+                    let _ = open::that("https://github.com/ReturnKartikey/PowerWheel");
+                }
+                if clickable_link(ui, p, "Report a bug", font_medium(12.5)).clicked() {
+                    state.feedback_kind = 1;
+                    state.modal = Some(ModalKind::Feedback);
+                    state.modal_opened_at = Some(std::time::Instant::now());
+                }
+            });
+        });
+    });
+    ui.add_space(8.0);
+}
+
