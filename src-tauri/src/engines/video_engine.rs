@@ -150,11 +150,10 @@ pub fn codec_arguments_for_encoder(
         }
     }
 
-    if let Some(abr) = audio_bitrate {
-        if !matches!(target, FileFormat::Avi | FileFormat::Wmv | FileFormat::Ogv) {
+    if let Some(abr) = audio_bitrate
+        && !matches!(target, FileFormat::Avi | FileFormat::Wmv | FileFormat::Ogv) {
             args.extend(["-b:a".into(), abr.to_string()]);
         }
-    }
     args
 }
 
