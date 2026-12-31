@@ -219,9 +219,8 @@ fn read_av_metadata(path: &Path, ffmpeg_path: &str) -> Vec<MetadataField> {
             .args(["-v", "error", "-show_entries", "format_tags:stream_tags:chapters", "-of", "json"])
             .arg(path)
             .output()
-        {
-            if out.status.success() {
-                if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
+            && out.status.success()
+                && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
                     if let Some(tags) = json.get("format").and_then(|f| f.get("tags")).and_then(|t| t.as_object()) {
                         for (k, v) in tags {
                             let val = v.as_str().map(String::from).unwrap_or_else(|| v.to_string());
@@ -272,8 +271,6 @@ fn read_av_metadata(path: &Path, ffmpeg_path: &str) -> Vec<MetadataField> {
                         }
                     }
                 }
-            }
-        }
     }
     fields
 }
@@ -291,8 +288,8 @@ fn read_pdf_metadata(path: &Path) -> Vec<MetadataField> {
         editable: false,
         sensitive: false,
     });
-    if let Ok(info_ref) = doc.trailer.get(b"Info").and_then(|o| o.as_reference()) {
-        if let Ok(dict) = doc.get_dictionary(info_ref) {
+    if let Ok(info_ref) = doc.trailer.get(b"Info").and_then(|o| o.as_reference())
+        && let Ok(dict) = doc.get_dictionary(info_ref) {
             for (k_bytes, val) in dict.iter() {
                 let k = String::from_utf8_lossy(k_bytes).to_string();
                 let v_str = match val {
@@ -310,7 +307,6 @@ fn read_pdf_metadata(path: &Path) -> Vec<MetadataField> {
                 });
             }
         }
-    }
     fields
 }
 
