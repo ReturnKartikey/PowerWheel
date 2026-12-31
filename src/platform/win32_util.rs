@@ -75,6 +75,10 @@ pub fn monitor_at_point(x: i32, y: i32) -> MonitorRect {
     }
 }
 
+/// Calls `GetDpiForMonitor` dynamically via `shcore.dll`.
+///
+/// # Safety
+/// `hmon` must be a valid `HMONITOR` handle returned by a Win32 monitor lookup API.
 #[cfg(windows)]
 unsafe fn monitor_scale_factor(hmon: windows::Win32::Graphics::Gdi::HMONITOR) -> Option<f64> {
     use windows::core::s;
@@ -84,6 +88,7 @@ unsafe fn monitor_scale_factor(hmon: windows::Win32::Graphics::Gdi::HMONITOR) ->
         unsafe extern "system" fn(isize, i32, *mut u32, *mut u32) -> i32;
     let hmod = unsafe { LoadLibraryW(w!("shcore.dll")) }.ok()?;
     let proc = unsafe { GetProcAddress(hmod, s!("GetDpiForMonitor")) }?;
+    // SAFETY: `GetDpiForMonitor` matches `GetDpiForMonitorFn`'s exact stdcall ABI on Windows 8.1+.
     let f: GetDpiForMonitorFn = unsafe { std::mem::transmute(proc) };
     let mut dpi_x = 96u32;
     let mut dpi_y = 96u32;
@@ -236,6 +241,9 @@ pub fn wide_null(s: &str) -> Vec<u16> {
 }
 
 /// Blits a premultiplied BGRA byte slice (width x height) to a layered HWND via UpdateLayeredWindow.
+///
+/// # Safety
+/// `hwnd` must be a valid live `WS_EX_LAYERED` window handle owned by the current process.
 #[cfg(windows)]
 pub unsafe fn blit_layered_window(
     hwnd: windows::Win32::Foundation::HWND,
