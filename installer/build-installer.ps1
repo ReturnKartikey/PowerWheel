@@ -26,7 +26,10 @@ if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
 } else {
     throw "Could not parse version from Cargo.toml"
 }
-Write-Host "==> PowerWheel RS v$Version" -ForegroundColor Cyan
+$BaseParts = ($Version -split '-')[0] -split '\.'
+while ($BaseParts.Count -lt 4) { $BaseParts += "0" }
+$NumericVersion = ($BaseParts[0..3] -join '.')
+Write-Host "==> PowerWheel RS v$Version (PE/VI $NumericVersion)" -ForegroundColor Cyan
 
 # 2. Optional test run
 if ($RunTests) {
@@ -93,7 +96,7 @@ if (-not $Makensis) {
 # 5. Compile installer
 Write-Host "==> Compiling NSIS installer" -ForegroundColor Cyan
 Push-Location $InstDir
-& $Makensis /V2 "/DAPP_VERSION=$Version" "powerwheel-rs.nsi"
+& $Makensis /V2 "/DAPP_VERSION=$Version" "/DAPP_NUMERIC_VERSION=$NumericVersion" "powerwheel-rs.nsi"
 if ($LASTEXITCODE -ne 0) { Pop-Location; throw "makensis failed" }
 Pop-Location
 
@@ -156,6 +159,33 @@ ManifestType: defaultLocale
 ManifestVersion: 1.9.0
 "@ | Set-Content -Path (Join-Path $WingetDir "$Id.locale.en-US.yaml") -Encoding UTF8
 
+# 8. Emit Scoop manifest template
+$ScoopDir = Join-Path $DistDir "scoop"
+New-Item -ItemType Directory -Force -Path $ScoopDir | Out-Null
+$ScoopManifest = [ordered]@{
+    version     = $Version
+    description = "100% pure-Rust local file converter, Explorer drag wheels, and 31 media/PDF tools."
+    homepage    = "https://github.com/ReturnKartikey/PowerWheel"
+    license     = "GPL-3.0-only"
+    architecture = @{
+        "64bit" = @{
+            url  = "https://github.com/ReturnKartikey/PowerWheel/releases/download/v$Version/$SetupName"
+            hash = $Hash.ToLowerInvariant()
+        }
+    }
+    installer   = @{
+        args = @("/S", "/D=`$dir")
+    }
+    uninstaller = @{
+        file = "uninstall.exe"
+        args = @("/S")
+    }
+    shortcuts   = @(
+        @("powerwheel-rs.exe", "PowerWheel RS", "--batch")
+    )
+}
+$ScoopManifest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ScoopDir "powerwheel-rs.json") -Encoding UTF8
+
 $SizeMb = [math]::Round((Get-Item $SetupPath).Length / 1MB, 2)
 Write-Host ""
 Write-Host "DONE!" -ForegroundColor Green
@@ -163,3 +193,4 @@ Write-Host "  Installer : $SetupPath ($SizeMb MB)"
 Write-Host "  SHA-256   : $Hash"
 Write-Host "  Checksum  : $ShaPath"
 Write-Host "  Winget    : $WingetDir"
+Write-Host "  Scoop     : $ScoopDir"
