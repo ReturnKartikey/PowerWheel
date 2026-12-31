@@ -76,7 +76,7 @@ impl LocalServer {
         let token = Uuid::new_v4().to_string();
         {
             let mut w = self.state.write().map_err(|_| "Server lock poisoned.".to_string())?;
-            if w.pdfjs_root.as_ref().map(|p| p.join("web/viewer.html").exists()).unwrap_or(false) == false {
+            if !w.pdfjs_root.as_ref().map(|p| p.join("web/viewer.html").exists()).unwrap_or(false) {
                 return Err("The bundled PDF.js editor assets are missing.".into());
             }
             w.pdf_sessions.insert(token.clone(), path);
@@ -96,11 +96,10 @@ impl LocalServer {
     }
 
     pub fn unregister_media(&self, url: &str) {
-        if let Some(token) = url.rsplit('/').next() {
-            if let Ok(mut w) = self.state.write() {
+        if let Some(token) = url.rsplit('/').next()
+            && let Ok(mut w) = self.state.write() {
                 w.media_tokens.remove(token);
             }
-        }
     }
 }
 
@@ -223,15 +222,14 @@ async fn handle_conn(
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
         });
-        if valid_prefix && valid_chars {
-            if let Some(root) = pdfjs_root {
+        if valid_prefix && valid_chars
+            && let Some(root) = pdfjs_root {
                 let asset = root.join(rel);
                 if let Ok(bytes) = fs::read(&asset) {
                     let _ = send_simple(&mut stream, "200 OK", mime_for(&asset), &bytes).await;
                     return Ok(());
                 }
             }
-        }
     }
 
     let _ = send_simple(&mut stream, "404 Not Found", "text/plain", b"").await;
