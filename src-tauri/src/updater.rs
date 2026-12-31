@@ -56,13 +56,12 @@ pub fn log_with_level(level: &str, area: &str, message: &str) {
     if let Some(dir) = file.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    if let Ok(meta) = fs::metadata(&file) {
-        if meta.len() > 2_000_000 {
+    if let Ok(meta) = fs::metadata(&file)
+        && meta.len() > 2_000_000 {
             let prev = diagnostics_dir().join("debug.prev.log");
             let _ = fs::remove_file(&prev);
             let _ = fs::rename(&file, &prev);
         }
-    }
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&file) {
         let ts = format_utc_timestamp();
         let cleaned: String = message
@@ -405,20 +404,102 @@ fn parse_semver(s: &str) -> Option<SemverKey> {
     })
 }
 
+fn is_release_newer(remote: Option<SemverKey>, local: Option<SemverKey>, channel_switch: bool) -> bool {
+    match (remote, local) {
+        (Some(r), Some(l)) => {
+            // Never prompt to downgrade to an older version (e.g. 1.3.1 -> 1.3.1-beta).
+            if r > l {
+                true
+            } else {
+                channel_switch && r == l
+            }
+        }
+        _ => false,
+    }
+}
+
+fn is_v2_rust_asset_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.starts_with("powerwheel-rs") || n.starts_with("powerwheelrs")
+}
+
 fn pick_windows_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
     assets
         .iter()
         .find(|a| {
             let n = a.name.to_ascii_lowercase();
-            n.ends_with("-setup.exe") || n.ends_with("setup.exe")
+            !is_v2_rust_asset_name(&n) && (n.ends_with("-setup.exe") || n.ends_with("setup.exe"))
         })
-        .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".msi")))
         .or_else(|| {
             assets.iter().find(|a| {
                 let n = a.name.to_ascii_lowercase();
-                n.contains("portable") && n.ends_with(".zip")
+                !is_v2_rust_asset_name(&n) && n.ends_with(".msi")
             })
         })
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                !is_v2_rust_asset_name(&n) && n.contains("portable") && n.ends_with(".zip")
+            })
+        })
+}
+
+fn is_compatible_v1_release(release: &GitHubRelease) -> bool {
+    if let Some(sem) = parse_semver(&release.tag_name)
+        && sem.major >= 2
+    {
+        return false;
+    }
+    release
+        .assets
+        .as_deref()
+        .and_then(pick_windows_asset)
+        .is_some()
+}
+
+fn parse_sha256_text(text: &str, expected_filename: &str) -> Option<String> {
+    let target = expected_filename.to_ascii_lowercase();
+    let mut fallback: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(hex) = parts.next() else {
+            continue;
+        };
+        if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let normalized = hex.to_ascii_uppercase();
+            if let Some(name) = parts.next() {
+                let clean_name = name.trim_start_matches('*').to_ascii_lowercase();
+                if clean_name == target || clean_name.ends_with(&format!("/{target}")) {
+                    return Some(normalized);
+                }
+            } else if fallback.is_none() {
+                fallback = Some(normalized);
+            }
+        }
+    }
+    fallback
+}
+
+fn compute_file_sha256(path: &std::path::Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+
+    let mut file = File::open(path).map_err(|e| format!("Failed opening file for checksum: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("Failed reading file for checksum: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    Ok(digest.iter().map(|b| format!("{b:02X}")).collect())
 }
 
 pub async fn check_updates(
@@ -462,16 +543,7 @@ pub async fn check_updates(
         let installed_is_beta = current_version.contains('-');
         let target_is_beta = matches!(channel, crate::settings::UpdateChannel::Beta);
         let channel_switch = installed_is_beta != target_is_beta;
-        let newer = match (remote, local) {
-            (Some(r), Some(l)) => {
-                if channel_switch {
-                    r != l
-                } else {
-                    r > l
-                }
-            }
-            _ => false,
-        };
+        let newer = is_release_newer(remote, local, channel_switch);
         let asset = release
             .assets
             .as_deref()
@@ -521,26 +593,29 @@ pub async fn check_updates(
         Ok(resp) if resp.status().is_success() => {
             match channel {
                 crate::settings::UpdateChannel::Stable => {
-                    if let Ok(releases) = resp.json::<Vec<GitHubRelease>>().await {
-                        if let Some(release) = releases
+                    if let Ok(releases) = resp.json::<Vec<GitHubRelease>>().await
+                        && let Some(release) = releases
                             .into_iter()
-                            .filter(|r| !r.draft && !r.prerelease && !r.tag_name.contains('-'))
+                            .filter(|r| {
+                                !r.draft
+                                    && !r.prerelease
+                                    && !r.tag_name.contains('-')
+                                    && is_compatible_v1_release(r)
+                            })
                             .max_by_key(|r| parse_semver(&r.tag_name))
                         {
                             return build_result(release);
                         }
-                    }
                 }
                 crate::settings::UpdateChannel::Beta => {
-                    if let Ok(releases) = resp.json::<Vec<GitHubRelease>>().await {
-                        if let Some(release) = releases
+                    if let Ok(releases) = resp.json::<Vec<GitHubRelease>>().await
+                        && let Some(release) = releases
                             .into_iter()
-                            .filter(|r| !r.draft)
+                            .filter(|r| !r.draft && is_compatible_v1_release(r))
                             .max_by_key(|r| parse_semver(&r.tag_name))
                         {
                             return build_result(release);
                         }
-                    }
                 }
             }
             empty_err(None, true)
@@ -649,6 +724,50 @@ pub async fn download_and_launch_update(
         return Err("Downloaded update package is unexpectedly small or incomplete.".into());
     }
 
+    on_progress(0.97, "Verifying SHA-256 checksum…");
+    let actual_sha = compute_file_sha256(&part_path).inspect_err(|_| {
+        let _ = fs::remove_file(&part_path);
+    })?;
+    let checksum_url = format!("{download_url}.sha256");
+    if is_allowed_update_url(&checksum_url) {
+        match client.get(&checksum_url).send().await {
+            Ok(cresp) if cresp.status().is_success() => {
+                if let Ok(body) = cresp.text().await {
+                    if let Some(expected_sha) = parse_sha256_text(&body, &safe_name) {
+                        if actual_sha != expected_sha {
+                            let _ = fs::remove_file(&part_path);
+                            log_error(
+                                "updater",
+                                &format!(
+                                    "SHA-256 mismatch for {safe_name}: expected={expected_sha} actual={actual_sha}"
+                                ),
+                            );
+                            return Err("Update checksum verification failed (SHA-256 mismatch).".into());
+                        }
+                        log_info("updater", &format!("SHA-256 verified for {safe_name}: {actual_sha}"));
+                    } else {
+                        log_warn("updater", &format!("checksum file had no matching entry for {safe_name}"));
+                    }
+                }
+            }
+            Ok(cresp) if cresp.status().as_u16() == 404 => {
+                log_warn(
+                    "updater",
+                    &format!("no companion .sha256 asset found for {safe_name}; computed={actual_sha}"),
+                );
+            }
+            Ok(cresp) => {
+                log_warn(
+                    "updater",
+                    &format!("checksum download returned HTTP {} for {safe_name}", cresp.status().as_u16()),
+                );
+            }
+            Err(e) => {
+                log_warn("updater", &format!("checksum fetch failed for {safe_name}: {e}"));
+            }
+        }
+    }
+
     if dest_path.exists() {
         let _ = fs::remove_file(&dest_path);
     }
@@ -682,10 +801,10 @@ pub async fn download_and_launch_update(
                     res.0 as isize
                 ));
             }
-            return Ok(true);
+            Ok(true)
         } else {
             let _ = crate::operations::file_actions::reveal_in_explorer(&[dest_path]);
-            return Ok(false);
+            Ok(false)
         }
     }
 
@@ -693,5 +812,95 @@ pub async fn download_and_launch_update(
     {
         let _ = (dest_path, current_exe);
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn asset(name: &str) -> GitHubAsset {
+        GitHubAsset {
+            name: name.to_string(),
+            browser_download_url: format!(
+                "https://github.com/ReturnKartikey/PowerWheel/releases/download/v1.3.2/{name}"
+            ),
+            size: 10_000_000,
+        }
+    }
+
+    #[test]
+    fn rejects_v2_rust_assets_and_releases() {
+        let v2_release = GitHubRelease {
+            tag_name: "v2.0.0-beta.1".into(),
+            html_url: "https://github.com/ReturnKartikey/PowerWheel/releases/tag/v2.0.0-beta.1".into(),
+            draft: false,
+            prerelease: true,
+            body: None,
+            assets: Some(vec![
+                asset("powerwheel-rs-setup-v2.0.0-x64.exe"),
+                asset("powerwheel-rs-setup-v2.0.0-x64.exe.sha256"),
+            ]),
+        };
+        assert!(!is_compatible_v1_release(&v2_release));
+        assert!(pick_windows_asset(v2_release.assets.as_deref().unwrap()).is_none());
+
+        let v1_release = GitHubRelease {
+            tag_name: "v1.3.2-beta.1".into(),
+            html_url: "https://github.com/ReturnKartikey/PowerWheel/releases/tag/v1.3.2-beta.1".into(),
+            draft: false,
+            prerelease: true,
+            body: None,
+            assets: Some(vec![
+                asset("powerwheel-rs-setup-v2.0.0-x64.exe"),
+                asset("PowerWheel_1.3.2-x64-setup.exe"),
+            ]),
+        };
+        assert!(is_compatible_v1_release(&v1_release));
+        assert_eq!(
+            pick_windows_asset(v1_release.assets.as_deref().unwrap())
+                .unwrap()
+                .name,
+            "PowerWheel_1.3.2-x64-setup.exe"
+        );
+    }
+
+    #[test]
+    fn parses_sha256_files_and_validates_urls() {
+        let hash = "44a9fa86ab7ada28ce93b696fc7dde8b5310cd6ac8f6fe9c893fe865d7272766";
+        let text = format!("{hash}  PowerWheel_1.3.2-x64-setup.exe\n");
+        assert_eq!(
+            parse_sha256_text(&text, "PowerWheel_1.3.2-x64-setup.exe").as_deref(),
+            Some("44A9FA86AB7ADA28CE93B696FC7DDE8B5310CD6AC8F6FE9C893FE865D7272766")
+        );
+        assert_eq!(
+            parse_sha256_text(hash, "other.exe").as_deref(),
+            Some("44A9FA86AB7ADA28CE93B696FC7DDE8B5310CD6AC8F6FE9C893FE865D7272766")
+        );
+        assert!(is_allowed_update_url("https://github.com/ReturnKartikey/PowerWheel/releases/download/v1.3.2/a.exe"));
+        assert!(!is_allowed_update_url("http://evil.example/setup.exe"));
+        assert!(!is_allowed_update_url("https://evil.example/setup.exe"));
+    }
+
+    #[test]
+    fn parses_semver_ordering() {
+        assert!(parse_semver("v1.3.2") > parse_semver("v1.3.1"));
+        assert!(parse_semver("v1.3.2") > parse_semver("v1.3.2-beta.1"));
+        assert!(parse_semver("v1.3.2-beta.2") > parse_semver("v1.3.2-beta.1"));
+        assert!(parse_semver("v2.0.0-beta.1") > parse_semver("v1.3.1"));
+    }
+
+    #[test]
+    fn never_prompts_downgrade_on_beta_channel_switch() {
+        let stable_131 = parse_semver("1.3.1");
+        let beta_131 = parse_semver("v1.3.1-beta");
+        let beta_132 = parse_semver("v1.3.2-beta.1");
+        // Regression: stable 1.3.1 checking Beta channel must NOT downgrade to v1.3.1-beta
+        assert!(!is_release_newer(beta_131, stable_131, true));
+        assert!(!is_release_newer(beta_131, stable_131, false));
+        // Real newer beta IS offered
+        assert!(is_release_newer(beta_132, stable_131, true));
+        // Upgrading from beta to stable of the same version IS offered
+        assert!(is_release_newer(stable_131, beta_131, true));
     }
 }
