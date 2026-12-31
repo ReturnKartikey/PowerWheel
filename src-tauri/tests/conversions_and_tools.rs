@@ -448,11 +448,11 @@ fn subtitle_and_file_actions() {
     assert!(vtt_txt.starts_with("WEBVTT"));
     assert!(vtt_txt.contains("00:00:01.000 --> 00:00:03.500"));
 
-    let duped = file_actions::duplicate_files(&[srt_src.clone()]).unwrap();
+    let duped = file_actions::duplicate_files(std::slice::from_ref(&srt_src)).unwrap();
     assert_eq!(duped.len(), 1);
     assert!(duped[0].is_file() && duped[0] != srt_src);
 
-    let duped2 = file_actions::duplicate_files(&[srt_src.clone()]).unwrap();
+    let duped2 = file_actions::duplicate_files(std::slice::from_ref(&srt_src)).unwrap();
     assert_ne!(duped2[0], duped[0]);
     assert!(duped2[0].to_string_lossy().contains("copy 2"));
 
