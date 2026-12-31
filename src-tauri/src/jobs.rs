@@ -97,7 +97,7 @@ impl JobRunner {
                 let jid = job_id.clone();
                 tauri::async_runtime::spawn(async move {
                     let cancel_flag = {
-                        let s = r.state.lock().unwrap();
+                        let s = crate::lock_or_recover(&r.state);
                         s.cancellations.get(&jid).cloned().unwrap_or_else(|| Arc::new(AtomicBool::new(false)))
                     };
                     if cancel_flag.load(Ordering::Relaxed) {
@@ -137,8 +137,8 @@ impl JobRunner {
     }
 
     pub fn snapshot(&self) -> IslandStatePayload {
-        let s = self.state.lock().unwrap();
-        let cfg = self.settings.read().unwrap();
+        let s = crate::lock_or_recover(&self.state);
+        let cfg = crate::read_or_recover(&self.settings);
         IslandStatePayload {
             expanded: s.expanded,
             style: cfg.progress_style,
@@ -156,7 +156,7 @@ impl JobRunner {
 
     pub fn begin_watching(&self) {
         let should_show = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if s.jobs.iter().any(|j| !j.status.is_finished()) {
                 false
             } else {
@@ -180,7 +180,7 @@ impl JobRunner {
 
     pub fn watch_wheel(&self, label: Option<&str>, direction: f64) {
         let show = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if !s.jobs.is_empty() {
                 return;
             }
@@ -190,7 +190,7 @@ impl JobRunner {
                 Some(l) => format!("Looking at {l}"),
                 None => CompanionStatePayload::caption_for(CompanionPhase::Watching).to_string(),
             };
-            let cfg = self.settings.read().unwrap();
+            let cfg = crate::read_or_recover(&self.settings);
             cfg.progress_style == ProgressStyle::Pill
         };
         if show {
@@ -201,7 +201,7 @@ impl JobRunner {
 
     pub fn end_watching(&self) {
         let should_hide = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if s.jobs.is_empty() {
                 s.expanded = false;
                 true
@@ -216,14 +216,13 @@ impl JobRunner {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(260)).await;
                 let hide = {
-                    let s = state.lock().unwrap();
+                    let s = crate::lock_or_recover(&state);
                     !s.expanded && s.jobs.is_empty()
                 };
-                if hide {
-                    if let Some(win) = app.get_webview_window("island") {
+                if hide
+                    && let Some(win) = app.get_webview_window("island") {
                         let _ = win.hide();
                     }
-                }
             });
         }
     }
@@ -232,7 +231,7 @@ impl JobRunner {
         if raw_paths.is_empty() || raw_paths.len() > MAX_BATCH_FILES {
             return;
         }
-        let cfg = self.settings.read().unwrap().clone();
+        let cfg = crate::read_or_recover(&self.settings).clone();
         for raw in raw_paths {
             let path = PathBuf::from(&raw);
             let title = format!("Converting to {}", target.display_name());
@@ -254,7 +253,7 @@ impl JobRunner {
 
             let out_dir = cfg.output_location.resolve_dir(&valid_src, &cfg.custom_output_dir);
             let reserved_names: HashSet<String> = {
-                let s = self.state.lock().unwrap();
+                let s = crate::lock_or_recover(&self.state);
                 s.reserved
                     .values()
                     .filter(|p| p.parent() == Some(out_dir.as_path()))
@@ -354,7 +353,7 @@ impl JobRunner {
         let id = Uuid::new_v4().to_string();
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             s.jobs.retain(|j| !j.status.is_finished());
             if let Some(dest) = reserved_dest {
                 s.reserved.insert(id.clone(), dest);
@@ -389,7 +388,7 @@ impl JobRunner {
             tokio::time::sleep(std::time::Duration::from_millis(450)).await;
             let mut changed = false;
             {
-                let mut s = state_arc.lock().unwrap();
+                let mut s = crate::lock_or_recover(&state_arc);
                 if s.companion.phase == CompanionPhase::Received && s.jobs.iter().any(|j| !j.status.is_finished()) {
                     s.companion = CompanionStatePayload {
                         phase: CompanionPhase::Processing,
@@ -411,7 +410,7 @@ impl JobRunner {
 
     fn mark_running(&self, id: &str) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
                 j.status = JobStatus::Running;
                 crate::updater::log_info("jobs", &format!("start id={id} title='{}' file='{}'", j.title, j.detail));
@@ -429,7 +428,7 @@ impl JobRunner {
 
     fn update_progress(&self, id: &str, progress: f64) {
         let changed = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
                 if !j.status.is_finished() && progress.is_finite() {
                     let clamped = progress.clamp(0.0, 1.0);
@@ -455,7 +454,7 @@ impl JobRunner {
         let mut reveal_paths: Vec<PathBuf> = Vec::new();
         let all_done_and_ok;
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             s.reserved.remove(id);
             if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
                 match res {
@@ -527,9 +526,9 @@ impl JobRunner {
         }
 
         if !reveal_paths.is_empty() {
-            let reveal = self.settings.read().unwrap().reveal_in_explorer;
+            let reveal = crate::read_or_recover(&self.settings).reveal_in_explorer;
             let all_finished = {
-                let s = self.state.lock().unwrap();
+                let s = crate::lock_or_recover(&self.state);
                 s.jobs.iter().all(|j| j.status.is_finished())
             };
             if reveal && all_finished {
@@ -542,7 +541,7 @@ impl JobRunner {
         let state_arc = self.state.clone();
         let runner_deliver = self.clone();
         let delivering = {
-            let s = state_arc.lock().unwrap();
+            let s = crate::lock_or_recover(&state_arc);
             s.companion.phase == CompanionPhase::Delivering
         };
         if delivering {
@@ -550,7 +549,7 @@ impl JobRunner {
                 tokio::time::sleep(std::time::Duration::from_millis(480)).await;
                 let mut emit = false;
                 {
-                    let mut s = state_arc.lock().unwrap();
+                    let mut s = crate::lock_or_recover(&state_arc);
                     if s.companion.phase == CompanionPhase::Delivering {
                         s.companion = CompanionStatePayload {
                             phase: CompanionPhase::Success,
@@ -573,7 +572,7 @@ impl JobRunner {
 
     pub fn cancel_job(&self, id: &str) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if let Some(flag) = s.cancellations.get(id) {
                 flag.store(true, Ordering::Relaxed);
             }
@@ -592,7 +591,7 @@ impl JobRunner {
 
     pub fn cancel_all(&self) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             for flag in s.cancellations.values() {
                 flag.store(true, Ordering::Relaxed);
             }
@@ -609,7 +608,7 @@ impl JobRunner {
 
     pub fn dismiss_all(&self) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             s.jobs.clear();
             s.cancellations.clear();
             s.reserved.clear();
@@ -628,7 +627,7 @@ impl JobRunner {
 
     pub fn set_hover_results(&self, hovering: bool) {
         {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             s.hovering_results = hovering;
             if hovering {
                 s.hide_generation += 1;
@@ -641,14 +640,14 @@ impl JobRunner {
 
     fn schedule_hide(&self) {
         let (gen_val, delay_ms) = {
-            let mut s = self.state.lock().unwrap();
+            let mut s = crate::lock_or_recover(&self.state);
             if s.jobs.is_empty()
                 || !s.jobs.iter().all(|j| j.status.is_finished())
                 || s.jobs.iter().any(|j| matches!(j.status, JobStatus::Failed { .. }))
             {
                 return;
             }
-            let style = self.settings.read().unwrap().progress_style;
+            let style = crate::read_or_recover(&self.settings).progress_style;
             if style == ProgressStyle::Card && s.hovering_results {
                 return;
             }
@@ -665,7 +664,7 @@ impl JobRunner {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             let should_hide = {
-                let mut s = state_arc.lock().unwrap();
+                let mut s = crate::lock_or_recover(&state_arc);
                 if s.hide_generation == gen_val
                     && s.jobs.iter().all(|j| j.status.is_finished())
                     && !s.jobs.iter().any(|j| matches!(j.status, JobStatus::Failed { .. }))
@@ -680,7 +679,7 @@ impl JobRunner {
                 runner.emit_update();
                 tokio::time::sleep(std::time::Duration::from_millis(260)).await;
                 let still_hidden = {
-                    let mut s = state_arc.lock().unwrap();
+                    let mut s = crate::lock_or_recover(&state_arc);
                     if !s.expanded && s.hide_generation == gen_val {
                         s.jobs.clear();
                         s.cancellations.clear();
@@ -689,18 +688,17 @@ impl JobRunner {
                         false
                     }
                 };
-                if still_hidden {
-                    if let Some(win) = app.get_webview_window("island") {
+                if still_hidden
+                    && let Some(win) = app.get_webview_window("island") {
                         let _ = win.hide();
                     }
-                }
             }
         });
     }
 
     fn show_island_window(&self) {
         let (show_island, style) = {
-            let cfg = self.settings.read().unwrap();
+            let cfg = crate::read_or_recover(&self.settings);
             (cfg.show_progress_island, cfg.progress_style)
         };
         if !show_island {
@@ -710,7 +708,7 @@ impl JobRunner {
             return;
         }
         let rows = {
-            let s = self.state.lock().unwrap();
+            let s = crate::lock_or_recover(&self.state);
             s.jobs.len().clamp(1, 3)
         };
         if let Some(win) = self.app.get_webview_window("island") {
@@ -755,8 +753,8 @@ fn cursor_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
         use windows::Win32::Foundation::POINT;
         use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
         let mut pt = POINT::default();
-        if unsafe { GetCursorPos(&mut pt) }.is_ok() {
-            if let Ok(monitors) = app.available_monitors() {
+        if unsafe { GetCursorPos(&mut pt) }.is_ok()
+            && let Ok(monitors) = app.available_monitors() {
                 for m in monitors {
                     let pos = m.position();
                     let size = m.size();
@@ -769,7 +767,6 @@ fn cursor_monitor(app: &AppHandle) -> Option<tauri::Monitor> {
                     }
                 }
             }
-        }
     }
     let _ = app;
     None
