@@ -53,11 +53,17 @@ fn main() -> eframe::Result<()> {
         ),
     );
 
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("powerwheel-rt")
         .build()
-        .expect("failed to build tokio runtime");
+    {
+        Ok(r) => r,
+        Err(e) => {
+            updater::log_error("boot", &format!("failed to build tokio runtime: {e}"));
+            return Ok(());
+        }
+    };
     let rt_handle = rt.handle().clone();
 
     let settings = Arc::new(RwLock::new(AppSettings::load()));
