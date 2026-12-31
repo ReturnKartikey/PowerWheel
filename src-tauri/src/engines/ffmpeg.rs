@@ -39,8 +39,8 @@ pub fn resolve_ffmpeg(configured: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
             for candidate in [
                 dir.join("ffmpeg.exe"),
                 dir.join("resources").join("ffmpeg").join("ffmpeg.exe"),
@@ -51,7 +51,6 @@ pub fn resolve_ffmpeg(configured: &str) -> Option<PathBuf> {
                 }
             }
         }
-    }
     let managed = local_bin_dir().join("ffmpeg.exe");
     if managed.is_file() {
         return Some(managed);
@@ -60,8 +59,8 @@ pub fn resolve_ffmpeg(configured: &str) -> Option<PathBuf> {
 }
 
 pub fn resolve_ffprobe(configured: &str) -> Option<PathBuf> {
-    if let Some(ffmpeg) = resolve_ffmpeg(configured) {
-        if let Some(dir) = ffmpeg.parent() {
+    if let Some(ffmpeg) = resolve_ffmpeg(configured)
+        && let Some(dir) = ffmpeg.parent() {
             let sibling = dir.join("ffprobe.exe");
             if sibling.is_file() {
                 return Some(sibling);
@@ -71,7 +70,6 @@ pub fn resolve_ffprobe(configured: &str) -> Option<PathBuf> {
                 return Some(sibling_unix);
             }
         }
-    }
     let managed = local_bin_dir().join("ffprobe.exe");
     if managed.is_file() {
         return Some(managed);
@@ -163,13 +161,11 @@ pub fn available_encoders(exe: &Path) -> HashSet<String> {
     let key = exe.to_path_buf();
     let mtime = fs::metadata(exe).and_then(|m| m.modified()).ok();
     let cache = ENCODER_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some((cached_mtime, cached_set)) = guard.get(&key) {
-            if *cached_mtime == mtime {
+    if let Ok(guard) = cache.lock()
+        && let Some((cached_mtime, cached_set)) = guard.get(&key)
+            && *cached_mtime == mtime {
                 return cached_set.clone();
             }
-        }
-    }
 
     let Ok(output) = new_cmd(exe).args(["-hide_banner", "-encoders"]).output() else {
         return HashSet::new();
@@ -308,14 +304,12 @@ pub fn run_streaming(
                 let _ = child.wait();
                 return Err("FFmpeg job timed out after 300 seconds.".into());
             }
-            if let Some(val) = line.strip_prefix("out_time_ms=") {
-                if let (Ok(ms), Some(dur)) = (val.trim().parse::<f64>(), duration) {
-                    if dur > 0.0 {
+            if let Some(val) = line.strip_prefix("out_time_ms=")
+                && let (Ok(ms), Some(dur)) = (val.trim().parse::<f64>(), duration)
+                    && dur > 0.0 {
                         let frac = (ms / 1_000_000.0 / dur).clamp(0.0, 1.0);
                         on_progress(frac);
                     }
-                }
-            }
         }
     }
 
