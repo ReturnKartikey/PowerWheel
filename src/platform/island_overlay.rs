@@ -439,7 +439,7 @@ impl IslandOverlay {
     }
 
     pub fn set_dispatch(&self, dispatch: Arc<dyn IslandDispatch>) {
-        *self.dispatch.lock().unwrap() = Some(dispatch);
+        *crate::lock_or_recover(&self.dispatch) = Some(dispatch);
     }
 }
 
@@ -485,7 +485,7 @@ fn win32_island_thread(
     }
 
     static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
-    *SHARED.lock().unwrap() = Some(Shared {
+    *crate::lock_or_recover(&SHARED) = Some(Shared {
         hits: vec![],
         scale: 1.0,
         dispatch: dispatch.clone(),
