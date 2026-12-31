@@ -671,7 +671,9 @@ impl ToolID {
         if categories.len() != 1 {
             return false;
         }
-        let category = *categories.iter().next().unwrap();
+        let Some(&category) = categories.iter().next() else {
+            return false;
+        };
         if !self.supports_category(category) {
             return false;
         }
