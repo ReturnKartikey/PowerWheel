@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 pub(super) fn render_formats_tab(
     ui: &mut Ui,
     core: &Arc<AppCore>,
@@ -149,7 +149,7 @@ pub(super) fn render_formats_tab(
         if let Some(health) = state.ffmpeg_health.clone() {
             ui.horizontal(|ui| {
                 let (bg, fg, txt) = match health.status.as_str() {
-                    "ready" => (p.success_bg, p.success, format!("Ready Â· v{}", health.version.as_deref().unwrap_or("?"))),
+                    "ready" => (p.success_bg, p.success, format!("Ready · v{}", health.version.as_deref().unwrap_or("?"))),
                     "broken" => (p.error_bg, p.error, "Broken".into()),
                     _ => (p.warning_bg, p.warning, "Not installed".into()),
                 };
@@ -165,7 +165,7 @@ pub(super) fn render_formats_tab(
                     if secondary_button(ui, p, "Re-check", true).clicked() {
                         state.ffmpeg_health = Some(ffmpeg::check_health(&cfg.ffmpeg_path));
                     }
-                    if secondary_button(ui, p, "Browse ffmpeg.exeâ€¦", true).clicked()
+                    if secondary_button(ui, p, "Browse ffmpeg.exe…", true).clicked()
                         && let Some(f) = rfd::FileDialog::new()
                             .add_filter("Executable", &["exe"])
                             .pick_file()
@@ -189,7 +189,7 @@ pub(super) fn render_formats_tab(
             let dl_arc = state.ffmpeg_downloading.clone();
             let err_arc = state.ffmpeg_error.clone();
             let core_c = core.clone();
-            *crate::lock_or_recover(&dl_arc) = Some((0.02, "Starting downloadâ€¦".into()));
+            *crate::lock_or_recover(&dl_arc) = Some((0.02, "Starting download…".into()));
             *crate::lock_or_recover(&err_arc) = None;
             core.rt.spawn(async move {
                 let dl_cb = dl_arc.clone();

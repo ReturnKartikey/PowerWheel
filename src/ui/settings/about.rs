@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 pub(super) fn render_about_tab(
     ui: &mut Ui,
     core: &Arc<AppCore>,
@@ -39,9 +39,9 @@ pub(super) fn render_about_tab(
             cached
                 .as_ref()
                 .and_then(|u| u.latest_version.as_deref().or(u.error.as_deref()))
-                .unwrap_or("Zero telemetry â€” checks only when requested."),
+                .unwrap_or("Zero telemetry — checks only when requested."),
             |ui| {
-                if accent_button(ui, p, if checking { "Checkingâ€¦" } else { "Check for updates" }, !checking, 148.0).clicked() {
+                if accent_button(ui, p, if checking { "Checking…" } else { "Check for updates" }, !checking, 148.0).clicked() {
                     let flag = state.update_checking.clone();
                     let core_c = core.clone();
                     let ch = cfg.update_channel;
@@ -79,7 +79,7 @@ pub(super) fn render_about_tab(
             ui,
             p,
             "file-text",
-            &format!("Release notes Â· v{}", env!("CARGO_PKG_VERSION")),
+            &format!("Release notes · v{}", env!("CARGO_PKG_VERSION")),
             "View full changelog and synced GitHub release notes.",
             |ui| {
                 if secondary_button(ui, p, "View changelog", true).clicked() {
@@ -94,15 +94,15 @@ pub(super) fn render_about_tab(
         ui.set_width(ui.available_width());
         if let Some(health) = state.ffmpeg_health.clone() {
             let desc = if health.status == "ready" {
-                format!("Static local binary Â· Zero cloud uploads ({} encoders)", health.encoders.len())
+                format!("Static local binary · Zero cloud uploads ({} encoders)", health.encoders.len())
             } else {
-                "Required for video & audio tools â€” one-click local install".into()
+                "Required for video & audio tools — one-click local install".into()
             };
             setting_row_icon(ui, p, "cpu", "FFmpeg local engine", &desc, |ui| {
                 if health.status == "ready" {
                     let ver = health.version.as_deref().unwrap_or("ready").split('-').next().unwrap_or("ready");
                     ui.label(egui::RichText::new(format!("{ver}-x64")).size(12.0).monospace().color(p.ink_muted));
-                } else if secondary_button(ui, p, "Configureâ€¦", true).clicked() {
+                } else if secondary_button(ui, p, "Configure…", true).clicked() {
                     state.tab = SettingsTab::Conversion;
                 }
             });
@@ -125,7 +125,7 @@ pub(super) fn render_about_tab(
             }
             if secondary_button(ui, p, "Copy debug info", true).clicked() {
                 let info = format!(
-                    "PowerWheel RS v{} ({}/{})\nRust edition 2024 Â· eframe 0.38.1 Â· wgpu 30\nScreen: {}\nFFmpeg: {:?}",
+                    "PowerWheel RS v{} ({}/{})\nRust edition 2024 · eframe 0.38.1 · wgpu 30\nScreen: {}\nFFmpeg: {:?}",
                     env!("CARGO_PKG_VERSION"),
                     std::env::consts::OS,
                     std::env::consts::ARCH,
@@ -163,7 +163,7 @@ pub(super) fn render_about_tab(
             p,
             "scale",
             "Open-source license",
-            "GNU GPL-3.0-only Â· Pure-Rust PowerWheel RS. Includes FFmpeg, Inter, Lucide & Rust crate notices.",
+            "GNU GPL-3.0-only · Pure-Rust PowerWheel RS. Includes FFmpeg, Inter, Lucide & Rust crate notices.",
             |ui| {
                 if secondary_button(ui, p, "View license", true).clicked() {
                     state.modal = Some(ModalKind::Licenses);

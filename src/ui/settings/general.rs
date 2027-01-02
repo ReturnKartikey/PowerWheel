@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 pub(super) fn render_general_tab(
     ui: &mut Ui,
     core: &Arc<AppCore>,
@@ -53,10 +53,10 @@ pub(super) fn render_general_tab(
         if cfg.output_location == OutputLocation::Custom {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.add(egui::TextEdit::singleline(&mut cfg.custom_output_dir).hint_text("Choose output folderâ€¦").desired_width(340.0)).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut cfg.custom_output_dir).hint_text("Choose output folder…").desired_width(340.0)).changed() {
                     dirty = true;
                 }
-                if secondary_button(ui, p, "Browseâ€¦", true).clicked()
+                if secondary_button(ui, p, "Browse…", true).clicked()
                     && let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         cfg.custom_output_dir = dir.to_string_lossy().to_string();
                         dirty = true;
@@ -201,7 +201,7 @@ pub(super) fn render_general_tab(
                 }
                 ui.add_space(6.0);
                 let kbd_text = if recording {
-                    "Press keysâ€¦ (Esc cancels)".into()
+                    "Press keys… (Esc cancels)".into()
                 } else {
                     format_binding(binding)
                 };
@@ -267,7 +267,7 @@ pub(super) fn render_general_tab(
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if secondary_button(ui, p, "Browse .exeâ€¦", true).clicked()
+            if secondary_button(ui, p, "Browse .exe…", true).clicked()
                 && let Some(f) = rfd::FileDialog::new()
                     .add_filter("Application", &["exe"])
                     .pick_file()
@@ -280,7 +280,7 @@ pub(super) fn render_general_tab(
                         cfg.excluded_applications.insert(key, label);
                         dirty = true;
                     }
-            if secondary_button(ui, p, "Pick running appâ€¦", true).clicked() {
+            if secondary_button(ui, p, "Pick running app…", true).clicked() {
                 state.running_apps = crate::platform::win32_util::list_running_apps();
                 state.show_running_picker = !state.show_running_picker;
             }

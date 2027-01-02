@@ -1,4 +1,4 @@
-﻿use super::*;
+use super::*;
 pub(super) fn render_modal(
     ctx: &egui::Context,
     core: &Arc<AppCore>,
@@ -58,8 +58,8 @@ pub(super) fn render_modal(
             "Key highlights in this release",
         ),
         ModalKind::Changelog => (
-            "Changelog Â· v2.0.0",
-            "Synced with GitHub Releases Â· ReturnKartikey/PowerWheel",
+            "Changelog · v2.0.0-beta.1",
+            "Synced with GitHub Releases · ReturnKartikey/PowerWheel",
         ),
         ModalKind::Feedback => (
             "Send Feedback",
@@ -67,7 +67,7 @@ pub(super) fn render_modal(
         ),
         ModalKind::Privacy => (
             "Privacy Policy",
-            "Your files stay on your PC â€” always.",
+            "Your files stay on your PC — always.",
         ),
         ModalKind::Licenses => (
             "Open-source license",
@@ -181,13 +181,13 @@ pub(super) fn render_modal(
                         ModalKind::WhatsNew => {
                             for (lead, desc) in [
                                 ("Expanded Formats: ", "Convert .7z archives, Markdown, HTML, CSV, multi-size ICO icons, EPUB, ASS subtitles, and AAC/M4V/TS media locally."),
-                                ("Custom & Resizable Wheel: ", "Resize the Explorer wheel (280â€“560px) and choose which formats, tools, and actions appear."),
+                                ("Custom & Resizable Wheel: ", "Resize the Explorer wheel (280–560px) and choose which formats, tools, and actions appear."),
                                 ("Faster Organize PDF: ", "Instant pure-Rust hayro thumbnail rendering with direct reordering and PDF annotations."),
                                 ("Windows Accent & Auto-Updates: ", "Optional Windows accent color sync and seamless Stable/Beta GitHub updates."),
                             ] {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
-                                    ui.label(egui::RichText::new("â€¢  ").color(p.ink_muted).size(13.0));
+                                    ui.label(egui::RichText::new("•  ").color(p.ink_muted).size(13.0));
                                     ui.label(egui::RichText::new(lead).font(font_medium(12.8)).color(p.ink));
                                     ui.label(egui::RichText::new(desc).size(12.8).color(p.ink_muted));
                                 });
@@ -248,7 +248,7 @@ pub(super) fn render_modal(
                                         egui::TextEdit::multiline(&mut state.feedback_body)
                                             .frame(egui::Frame::NONE)
                                             .hint_text(
-                                                egui::RichText::new("Write your feedback or steps to reproduceâ€¦")
+                                                egui::RichText::new("Write your feedback or steps to reproduce…")
                                                     .color(p.ink_subtle)
                                                     .size(12.5),
                                             )
@@ -312,7 +312,7 @@ pub(super) fn render_modal(
                                 _ => "enhancement",
                             };
                             let debug_block = format!(
-                                "PowerWheel RS v{} ({}/{}) Â· Screen: {} Â· FFmpeg: {:?}",
+                                "PowerWheel RS v{} ({}/{}) · Screen: {} · FFmpeg: {:?}",
                                 env!("CARGO_PKG_VERSION"),
                                 std::env::consts::OS,
                                 std::env::consts::ARCH,
@@ -395,7 +395,7 @@ pub(super) fn render_modal(
                                     ui.set_width(ui.available_width());
                                     egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                                         let text = cached_notes.unwrap_or_else(|| {
-                                            "PowerWheel RS v2.0.0 â€” Release Notes\n\nâ€¢ 100% Pure Rust rewrite (Edition 2024, eframe 0.38.1, wgpu 30)\nâ€¢ Native Windows Segoe UI Regular/SemiBold typography & Lucide 1.89 icons\nâ€¢ Native Win11 DWM rounded corners & UpdateLayeredWindow overlays\nâ€¢ Pure-Rust PDF Editor & Annotator (hayro + lopdf, zero PDF.js)\nâ€¢ All 31 interactive media, image, audio & PDF tools\nâ€¢ Branded NSIS installer & uninstaller (11.47 MB, zero WebView2)".into()
+                                            "PowerWheel RS v2.0.0-beta.1 — Release Notes\n\n• 100% Pure Rust rewrite (Edition 2024, eframe 0.38.1, wgpu 30)\n• Native Windows Segoe UI Regular/SemiBold typography & Lucide 1.89 icons\n• Native Win11 DWM rounded corners & UpdateLayeredWindow overlays\n• Pure-Rust PDF Editor & Annotator (hayro + lopdf, zero PDF.js)\n• All 31 interactive media, image, audio & PDF tools\n• Branded NSIS installer & uninstaller (10.85 MB, zero WebView2)".into()
                                         });
                                         ui.label(egui::RichText::new(text).size(12.2).color(p.ink_muted));
                                     });

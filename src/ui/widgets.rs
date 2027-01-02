@@ -1,8 +1,8 @@
 use crate::ui::icons::{paint_brand_mark, paint_icon};
 use crate::ui::theme::{font_medium, font_semibold, Palette};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Shadow, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, Response, Sense, Shadow,
+    Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand,
 };
 use image::DynamicImage;
 
@@ -535,25 +535,145 @@ pub fn toggle_switch_labeled(ui: &mut Ui, p: &Palette, on: &mut bool) -> Respons
 }
 
 /// Clean bordered search input with trailing magnifying glass icon.
-pub fn search_input(ui: &mut Ui, p: &Palette, text: &mut String, hint: &str, width: f32) {
-    egui::Frame::new()
-        .fill(p.card)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width((width - 20.0).max(80.0));
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(text)
-                        .frame(egui::Frame::NONE)
-                        .hint_text(egui::RichText::new(hint).color(p.ink_subtle).size(12.5))
-                        .desired_width((width - 52.0).max(60.0)),
-                );
-                let (ir, _) = ui.allocate_exact_size(Vec2::splat(14.0), Sense::hover());
-                paint_icon(ui.painter(), ir, "search", p.ink_muted, 1.5);
-            });
-        });
+pub struct SearchInputResponse {
+    pub changed: bool,
+    pub cleared: bool,
+    pub enter_pressed: bool,
+    pub escape_pressed: bool,
+    pub focused: bool,
+    pub response: Response,
+}
+
+pub fn search_input(ui: &mut Ui, p: &Palette, text: &mut String, hint: &str, width: f32) -> SearchInputResponse {
+    search_input_with_id(ui, p, text, hint, width, ui.make_persistent_id(hint), false)
+}
+
+pub fn search_input_with_id(
+    ui: &mut Ui,
+    p: &Palette,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    id: egui::Id,
+    request_focus: bool,
+) -> SearchInputResponse {
+    let height = 34.0;
+    let (rect, outer_resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let ctx = ui.ctx().clone();
+    let is_focused = ctx.memory(|m| m.has_focus(id));
+    let is_hovered = outer_resp.hovered()
+        || ctx.input(|i| i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos)));
+
+    // Paint single crisp border + subtle translucent halo (no harsh double egui outline)
+    let fill = if is_focused { p.card } else if is_hovered { lerp_color(p.card, p.surface_low, 0.35) } else { p.card };
+    let border_col = if is_focused {
+        p.accent
+    } else if is_hovered {
+        lerp_color(p.border, p.ink_muted, 0.38)
+    } else {
+        p.border
+    };
+    if is_focused {
+        let halo_col = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 38);
+        ui.painter().rect_stroke(
+            rect.expand(1.5),
+            8.5,
+            Stroke::new(3.0, halo_col),
+            StrokeKind::Inside,
+        );
+    }
+    ui.painter().rect_filled(rect, 7.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        7.0,
+        Stroke::new(1.0, border_col),
+        StrokeKind::Inside,
+    );
+
+    // Right slot: clickable clear (×) button when typing, magnifying glass icon when empty
+    let right_slot = Rect::from_center_size(Pos2::new(rect.right() - 16.0, rect.center().y), Vec2::splat(20.0));
+    let has_text = !text.is_empty();
+    let mut cleared = false;
+
+    // Text input rect with generous left padding so caret never hugs the border or placeholder
+    let text_rect = Rect::from_min_max(
+        Pos2::new(rect.left() + 12.0, rect.top() + 5.0),
+        Pos2::new(rect.right() - 32.0, rect.bottom() - 5.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(text_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    // Disable egui's built-in thick orange TextEdit focus ring completely
+    {
+        let visuals = child.visuals_mut();
+        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+        visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+        visuals.widgets.active.bg_stroke = Stroke::NONE;
+        visuals.selection.stroke = Stroke::NONE;
+        visuals.text_cursor.stroke = Stroke::new(1.4, p.ink);
+    }
+
+    let edit_resp = child.add(
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .font(FontId::proportional(13.0))
+            .text_color(p.ink)
+            .align(egui::Align2::LEFT_CENTER)
+            .hint_text(egui::RichText::new(hint).color(p.ink_muted).size(13.0))
+            .desired_width(text_rect.width()),
+    );
+
+    if request_focus || (outer_resp.clicked() && !has_text) {
+        edit_resp.request_focus();
+    } else if outer_resp.clicked() && !right_slot.contains(outer_resp.interact_pointer_pos().unwrap_or_default()) {
+        edit_resp.request_focus();
+    }
+
+    if has_text {
+        let clear_resp = ui.interact(right_slot, id.with("clear_btn"), Sense::click());
+        let icon_col = if clear_resp.hovered() { p.ink } else { p.ink_muted };
+        if clear_resp.hovered() {
+            ui.painter().rect_filled(right_slot, 5.0, p.surface_high);
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(right_slot.center(), Vec2::splat(13.0)),
+            "x",
+            icon_col,
+            1.7,
+        );
+        if clear_resp.clicked() {
+            text.clear();
+            cleared = true;
+            edit_resp.request_focus();
+        }
+    } else {
+        let icon_col = if is_focused { p.accent_text } else { p.ink_muted };
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(right_slot.center(), Vec2::splat(14.0)),
+            "search",
+            icon_col,
+            1.5,
+        );
+    }
+
+    let focused_now = edit_resp.has_focus() || is_focused;
+    let enter_pressed = focused_now && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let escape_pressed = focused_now && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+    SearchInputResponse {
+        changed: edit_resp.changed() || cleared,
+        cleared,
+        enter_pressed,
+        escape_pressed,
+        focused: focused_now,
+        response: edit_resp,
+    }
 }
 
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
