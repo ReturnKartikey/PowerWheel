@@ -6,13 +6,11 @@ import { CustomSelect } from "./CustomSelect";
 import {
   AlertTriangle,
   CheckCircle2,
-  Copy,
   Crop,
   Download,
   Droplets,
   Eraser,
   ExternalLink,
-  FileCheck,
   FilePlus2,
   FileText,
   Film,
@@ -44,7 +42,6 @@ import {
 import {
   FORMAT_META,
   TOOLS_META,
-  type FileActionId,
   type FileFormat,
   type ToolID,
 } from "../types/formats";
@@ -70,7 +67,6 @@ interface BatchInspection {
   entries: FileEntryInfo[];
   conversionItems: RadialItem[];
   toolItems: RadialItem[];
-  actionItems: RadialItem[];
 }
 
 type ToolCategoryId = "all" | "image" | "video" | "audio" | "pdfBatch";
@@ -78,9 +74,8 @@ type ToolGridSection = "IMAGE" | "VIDEO & AUDIO" | "PDF & BATCH";
 
 interface CatalogEntry {
   id: string;
-  kind: "tool" | "action";
-  toolId?: ToolID;
-  actionId?: FileActionId;
+  kind: "tool";
+  toolId: ToolID;
   label: string;
   sidebarCategory: Exclude<ToolCategoryId, "all">;
   section: ToolGridSection;
@@ -144,17 +139,13 @@ const TOOL_CATALOG: CatalogEntry[] = [
   { id: "audioToVideo", kind: "tool", toolId: "audioToVideo", label: "Audio visualizer", sidebarCategory: "audio", section: "VIDEO & AUDIO", Icon: Sparkles, keywords: "visualizer waveform mp4 audio video" },
   { id: "audioChannels", kind: "tool", toolId: "audioChannels", label: "Audio channels", sidebarCategory: "audio", section: "VIDEO & AUDIO", Icon: Palette, keywords: "mono stereo channels remix audio" },
 
-  // PDF & Batch (10: 6 PDF/Layout + 4 Useful File Actions)
+  // PDF & Batch (6 PDF/Layout tools)
   { id: "mergePDF", kind: "tool", toolId: "mergePDF", label: "Merge PDFs", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: Layers, keywords: "merge combine pdf documents" },
   { id: "splitPDF", kind: "tool", toolId: "splitPDF", label: "Split PDF", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: Split, keywords: "split extract pages pdf" },
   { id: "annotatePDF", kind: "tool", toolId: "annotatePDF", label: "Edit PDF", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: PenTool, keywords: "annotate sign highlight draw edit pdf" },
   { id: "organizePDF", kind: "tool", toolId: "organizePDF", label: "Organize PDF", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: FileText, keywords: "organize reorder rotate delete pages pdf" },
   { id: "createPDF", kind: "tool", toolId: "createPDF", label: "Images to PDF", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: FilePlus2, keywords: "create pdf images combine" },
   { id: "createCollage", kind: "tool", toolId: "createCollage", label: "Create collage", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: Grid, keywords: "collage grid images layout" },
-  { id: "action:reveal", kind: "action", actionId: "reveal", label: "Reveal in Explorer", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: FolderOpen, keywords: "reveal show open explorer folder" },
-  { id: "action:duplicate", kind: "action", actionId: "duplicate", label: "Duplicate files", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: Copy, keywords: "duplicate copy files" },
-  { id: "action:paths", kind: "action", actionId: "paths", label: "Copy file paths", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: FileText, keywords: "copy path text clipboard" },
-  { id: "action:hash", kind: "action", actionId: "hash", label: "SHA-256 Checksum", sidebarCategory: "pdfBatch", section: "PDF & BATCH", Icon: FileCheck, keywords: "sha256 checksum hash digest verify" },
 ];
 
 const CATEGORIES_NAV: { id: ToolCategoryId; label: string }[] = [
@@ -177,7 +168,6 @@ export function BatchWindow() {
     entries: [],
     conversionItems: [],
     toolItems: [],
-    actionItems: [],
   });
   const [mode, setMode] = useState<"convert" | "tools">("convert");
   const [selectedConvertId, setSelectedConvertId] = useState<string | null>("convert:webp");
@@ -192,7 +182,6 @@ export function BatchWindow() {
   const [ffmpegDlStatus, setFfmpegDlStatus] = useState<{ progress: number; message: string } | null>(null);
   const [ffmpegDlError, setFfmpegDlError] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
-  const [actionToast, setActionToast] = useState<string | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
   const [isMaximized, toggleMaximize] = useWindowMaximized();
 
@@ -201,7 +190,7 @@ export function BatchWindow() {
 
   const inspect = useCallback(async (list: string[]) => {
     if (list.length === 0) {
-      setInspection({ entries: [], conversionItems: [], toolItems: [], actionItems: [] });
+      setInspection({ entries: [], conversionItems: [], toolItems: [] });
       setSelectedConvertId("convert:webp");
       return;
     }
@@ -287,19 +276,7 @@ export function BatchWindow() {
     await inspect(merged);
 
     if (runEntryAfter && merged.length > 0) {
-      if (runEntryAfter.kind === "tool" && runEntryAfter.toolId) {
-        await invoke("cmd_open_tool", { tool: runEntryAfter.toolId, files: merged });
-      } else if (runEntryAfter.kind === "action" && runEntryAfter.actionId) {
-        try {
-          const msg = await invoke<string>("cmd_run_file_action", {
-            action: runEntryAfter.actionId,
-            paths: merged,
-          });
-          setActionToast(msg);
-        } catch (err) {
-          setActionToast(String(err));
-        }
-      }
+      await invoke("cmd_open_tool", { tool: runEntryAfter.toolId, files: merged });
     }
   };
 
@@ -320,27 +297,15 @@ export function BatchWindow() {
     setPaths([]);
     setSelectedQueuePath(null);
     inspect([]);
-    setActionToast(null);
   };
 
   const runRadialItem = async (item: RadialItem, overridePaths?: string[]) => {
     const targetPaths = overridePaths ?? paths;
     if (targetPaths.length === 0) return;
-    setActionToast(null);
     if (item.action.kind === "convert") {
       await invoke("cmd_start_conversion", { paths: targetPaths, target: item.action.target });
     } else if (item.action.kind === "tool") {
       await invoke("cmd_open_tool", { tool: item.action.tool, files: targetPaths });
-    } else if (item.action.kind === "fileAction") {
-      try {
-        const msg = await invoke<string>("cmd_run_file_action", {
-          action: item.action.action,
-          paths: targetPaths,
-        });
-        setActionToast(msg);
-      } catch (err) {
-        setActionToast(String(err));
-      }
     }
   };
 
@@ -350,12 +315,7 @@ export function BatchWindow() {
       await addFilesViaDialog(entry);
       return;
     }
-    const radial =
-      entry.kind === "tool" && entry.toolId
-        ? availableToolsMap.get(entry.toolId)
-        : entry.actionId
-          ? availableActionsMap.get(entry.actionId)
-          : undefined;
+    const radial = availableToolsMap.get(entry.toolId);
     if (radial) {
       await runRadialItem(radial);
     }
@@ -387,16 +347,6 @@ export function BatchWindow() {
     }
     return map;
   }, [inspection.toolItems]);
-
-  const availableActionsMap = useMemo(() => {
-    const map = new Map<string, RadialItem>();
-    for (const item of inspection.actionItems) {
-      if (item.action.kind === "fileAction") {
-        map.set(item.action.action, item);
-      }
-    }
-    return map;
-  }, [inspection.actionItems]);
 
   const selectedConvertItem = useMemo(
     () =>
@@ -469,14 +419,8 @@ export function BatchWindow() {
 
   const selectedToolAvailable = useMemo(() => {
     if (paths.length === 0) return true;
-    if (selectedToolEntry.kind === "tool" && selectedToolEntry.toolId) {
-      return availableToolsMap.has(selectedToolEntry.toolId);
-    }
-    if (selectedToolEntry.actionId) {
-      return availableActionsMap.has(selectedToolEntry.actionId);
-    }
-    return false;
-  }, [paths.length, selectedToolEntry, availableToolsMap, availableActionsMap]);
+    return availableToolsMap.has(selectedToolEntry.toolId);
+  }, [paths.length, selectedToolEntry, availableToolsMap]);
 
   const qualityPct = Math.round((settings?.jpegQuality ?? 0.9) * 100);
   const encodingSummary = `${qualityPct}% · ${
@@ -923,17 +867,9 @@ export function BatchWindow() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                         {items.map((entry) => {
                           const isSelected = selectedToolEntryId === entry.id;
-                          const matchedRadial =
-                            entry.kind === "tool" && entry.toolId
-                              ? availableToolsMap.get(entry.toolId)
-                              : entry.actionId
-                                ? availableActionsMap.get(entry.actionId)
-                                : undefined;
+                          const matchedRadial = availableToolsMap.get(entry.toolId);
                           const dimmed = paths.length > 0 && !matchedRadial;
-                          const metaCats =
-                            entry.kind === "tool" && entry.toolId
-                              ? TOOLS_META[entry.toolId]?.categories.join(", ")
-                              : "any file";
+                          const metaCats = TOOLS_META[entry.toolId]?.categories.join(", ") ?? "any file";
 
                           return (
                             <button
@@ -972,21 +908,6 @@ export function BatchWindow() {
                     </div>
                   ))
                 )}
-              </div>
-            )}
-
-            {/* Inline Action Toast */}
-            {actionToast && (
-              <div className="px-5 py-2 border-t border-[var(--ot-card-border)] bg-[var(--ot-surface-low)] text-[11.5px] ot-mono flex items-center justify-between gap-2 shrink-0">
-                <span className="truncate">{actionToast}</span>
-                <button
-                  type="button"
-                  onClick={() => setActionToast(null)}
-                  className="text-[var(--ot-ink-muted)] hover:text-[var(--ot-ink)] ot-btn"
-                  aria-label="Dismiss notice"
-                >
-                  <X size={13} />
-                </button>
               </div>
             )}
 
