@@ -456,6 +456,10 @@ pub fn sync_explorer_context_menu(enabled: bool) -> Result<(), String> {
     let exe_str = exe.to_string_lossy().to_string();
     let icon_val = format!("{exe_str},0");
 
+    // Clear any stale subkeys (e.g. removed actions or renamed entries) before rewriting.
+    reg_delete_tree(FILE_ROOT);
+    reg_delete_tree(DIR_ROOT);
+
     // Cascading submenu on files
     reg_set_sz(FILE_ROOT, Some("MUIVerb"), "PowerWheel")?;
     reg_set_sz(FILE_ROOT, Some("Icon"), &icon_val)?;
